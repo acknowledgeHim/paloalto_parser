@@ -34,6 +34,7 @@ import { BrickTumblePage } from './games/BrickTumblePage.js';
 import { TinyTownPage } from './games/TinyTownPage.js';
 import { LetterMazePage } from './games/LetterMazePage.js';
 import { ClassicGamePage } from './games/ClassicGamePage.js';
+import { RaccoonBanditsPage } from './games/RaccoonBanditsPage.js';
 import { ResourceUsagePage } from './pages/ResourceUsagePage.js';
 import { GRAMMAR_LESSONS, HISTORY_LESSONS, LessonsPage, MATH_LESSONS, SCIENCE_LESSONS, HANDSON_LESSONS } from './pages/LessonsPage.js';
 import { ScienceLabsPage } from './pages/ScienceLabsPage.js';
@@ -160,6 +161,7 @@ export function App() {
           <Route path="/games/brick-tumble" element={<SectionGate section="games"><BrickTumblePage /></SectionGate>} />
           <Route path="/games/tiny-town" element={<SectionGate section="games"><TinyTownPage /></SectionGate>} />
           <Route path="/games/letter-maze" element={<SectionGate section="games"><LetterMazePage /></SectionGate>} />
+          <Route path="/games/raccoon-bandits" element={<SectionGate section="games"><RaccoonBanditsPage /></SectionGate>} />
           <Route path="/games/classic/:romId" element={<SectionGate section="games"><ClassicGamePage /></SectionGate>} />
           <Route path="/photos" element={<SectionGate section="photos"><PhotosPage /></SectionGate>} />
           <Route path="/photos/people" element={<SectionGate section="photos"><PeoplePage /></SectionGate>} />

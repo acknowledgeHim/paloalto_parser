@@ -107,6 +107,14 @@ export const GAMES: Game[] = [
       { id: 'shield', name: '🛡️ Bee shield', blurb: 'A bubble round you: the first bee that bumps you in each maze just bounces off.', unit: 'game', subject: 'any', uses: 10 },
     ],
   },
+  {
+    id: 'raccoon-bandits',
+    emoji: '🦝',
+    name: 'Raccoon Bandits',
+    stars: 25,
+    blurb:
+      'A side-scrolling platformer — run, jump and stomp through 3 worlds as a raccoon bandit! Smash boxes for power-ups: grow big with a trash bag, shoot laser eyes with goggles, go invincible with a bandit mask, or float with a raccoon tail. Play solo, take turns, or team up in 2-player co-op.',
+  },
 ];
 
 export const gameOf = (id: string) => GAMES.find((g) => g.id === id);
