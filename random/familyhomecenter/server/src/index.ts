@@ -70,6 +70,7 @@ import { camerasRouter } from './routes/cameras.js';
 import { startCameraStorage } from './services/cameraStorage.js';
 import { startInboxSorting } from './services/photoFiling.js';
 import { attachIntercomWebSocket } from './services/intercom/wsServer.js';
+import { attachGameSyncWebSocket } from './services/gameSync.js';
 import { startInternetSchedule } from './services/internetControl.js';
 import { localizeExistingRecipeImages } from './services/recipeImages.js';
 
@@ -172,6 +173,7 @@ app.use(errorHandler);
 
 const server = http.createServer(app);
 attachIntercomWebSocket(server);
+attachGameSyncWebSocket(server);
 
 server.listen(config.port, config.host, () => {
   console.log(`Family Home Center server listening on http://${config.host}:${config.port}`);

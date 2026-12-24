@@ -1,181 +1,229 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api/client.js';
 import { MemberAvatar } from '../components/MemberAvatar.js';
 import { useFamilyMembers } from '../state/FamilyMemberContext.js';
+import { useLimit, LimitNote, useActivityClock } from '../utils/limits.js';
 import { startPlay } from './plays.js';
-import { RaccoonBanditsRun, type RunProps } from './RaccoonBanditsRun.js';
-import { ALL_LEVELS, WORLDS, type MultiplayerMode, PLAYER_NAMES } from './raccoonLogic.js';
-import { LimitNote, useActivityClock, useLimit } from '../utils/limits.js';
+import { RaccoonBanditsRun, type RunResult, type Controls } from './RaccoonBanditsRun.js';
+import { GameSync } from './raccoonNet.js';
+import { WORLDS, ALL_LEVELS, type MultiplayerMode, PLAYER_NAMES } from './raccoonLogic.js';
 
 const GAME = 'raccoon-bandits';
 
-interface PlayInfo {
-  owned: boolean;
-  plays_left: number | null;
-  save: Partial<SaveState> | null;
-  best: number | null;
-  top: Array<{ member_id: string; score: number }>;
-}
-
-interface SaveState {
-  bestScores: Record<string, number>;
-  totalCoins: number;
-  highestLevel: number;
-}
-
 export function RaccoonBanditsPage() {
   const { members, activeProfile } = useFamilyMembers();
-  const me = activeProfile;
-  const [info, setInfo] = useState<PlayInfo | null>(null);
-  const [playing, setPlaying] = useState(false);
-  const [mode, setMode] = useState<MultiplayerMode>('single');
-  const [startLevel, setStartLevel] = useState(0);
-  const [save, setSave] = useState<SaveState>({ bestScores: {}, totalCoins: 0, highestLevel: 0 });
-  const [showControls, setShowControls] = useState(false);
+  const me = activeProfile ?? members?.[0];
   const limit = useLimit(me?.id, `game:${GAME}`);
+  const [playing, setPlaying] = useState(false);
   useActivityClock(me?.id, `game:${GAME}`, playing, limit.setStatus);
 
-  const load = () => {
-    if (!me) return;
-    api.get<PlayInfo>(`/games/${GAME}/play/${me.id}`).then((r) => {
-      setInfo(r);
-      if (r.save) setSave({ bestScores: {}, totalCoins: 0, highestLevel: 0, ...r.save });
+  const [mode, setMode] = useState<MultiplayerMode>('single');
+  const [levelIdx, setLevelIdx] = useState(0);
+  const [save, setSave] = useState<any>(null);
+  const [leaderboard, setLeaderboard] = useState<any[]>([]);
+  const [showHelp, setShowHelp] = useState(false);
+
+  // network co-op state
+  const [netSync, setNetSync] = useState<GameSync | null>(null);
+  const [roomCode, setRoomCode] = useState('');
+  const [joinCode, setJoinCode] = useState('');
+  const [netStatus, setNetStatus] = useState<'idle' | 'connecting' | 'waiting' | 'joined' | 'error'>('idle');
+  const [netError, setNetError] = useState('');
+  const [peerName, setPeerName] = useState('');
+
+  // load save data
+  useEffect(() => {
+    if (!me?.id) return;
+    api.get(`/games/${GAME}/play/${me.id}`).then((r: any) => {
+      setSave(r.data?.save ?? null);
+      setLeaderboard(r.data?.leaderboard ?? []);
     }).catch(() => {});
-  };
+  }, [me?.id]);
 
-  useEffect(load, [me?.id]);
+  const highestLevel = save?.highestLevel ?? 0;
 
-  const handlePlay = async () => {
-    if (!me || !info) return;
-    if (!info.owned && info.plays_left === 0) return;
-    const left = await startPlay(GAME, me.id);
-    if (left === null && !info.owned) return;
-    setPlaying(true);
-  };
-
-  const handleFinish = async (results: Array<{ name: string; score: number; coins: number; livesLeft: number }>) => {
+  const handleFinish = useCallback(async (result: RunResult) => {
     setPlaying(false);
-    if (!me) return;
-    const p1 = results[0];
-    if (p1) {
-      try {
-        await api.post(`/games/${GAME}/play/${me.id}/result`, { score: p1.score, acting_member_id: me.id });
-      } catch { /* ok */ }
-      const newSave = { ...save };
-      newSave.totalCoins += p1.coins;
-      const highest = Math.max(save.highestLevel, startLevel + 1);
-      newSave.highestLevel = Math.min(highest, ALL_LEVELS.length - 1);
+    if (!me?.id) return;
+    try {
+      await api.post(`/games/${GAME}/play/${me.id}/result`, { score: result.score, acting_member_id: me.id });
+      const best = save?.bestScores ?? {};
+      best[result.levelIdx] = Math.max(best[result.levelIdx] ?? 0, result.score);
+      const newSave = {
+        bestScores: best,
+        totalCoins: (save?.totalCoins ?? 0) + result.coins,
+        highestLevel: Math.max(save?.highestLevel ?? 0, result.levelIdx + 1),
+      };
+      await api.put(`/games/${GAME}/play/${me.id}/save`, newSave);
       setSave(newSave);
-      try {
-        await api.put(`/games/${GAME}/play/${me.id}/save`, { save: newSave, acting_member_id: me.id });
-      } catch { /* ok */ }
-    }
-    load();
-  };
+    } catch {}
+  }, [me?.id, save]);
 
-  const handleQuit = () => setPlaying(false);
+  const startGame = useCallback(async () => {
+    if (!me?.id) return;
+    await startPlay(GAME, me.id);
+    setPlaying(true);
+  }, [me?.id]);
+
+  // network co-op
+  const createRoom = useCallback(async () => {
+    setNetStatus('connecting');
+    setNetError('');
+    const gs = new GameSync();
+    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const wsUrl = `${proto}//${window.location.host}/ws/raccoon-bandits`;
+    try {
+      await gs.connect(wsUrl);
+      gs.createRoom(me?.name ?? PLAYER_NAMES[0]);
+      // wait for code
+      await new Promise<void>((resolve) => {
+        const check = setInterval(() => {
+          if (gs.roomCode) { clearInterval(check); resolve(); }
+        }, 100);
+        setTimeout(() => { clearInterval(check); resolve(); }, 3000);
+      });
+      setRoomCode(gs.roomCode);
+      setNetSync(gs);
+      setNetStatus('waiting');
+      gs.on({
+        onJoined: (name) => { setPeerName(name); setNetStatus('joined'); },
+        onLeft: () => { setNetStatus('idle'); setNetError('Peer disconnected'); },
+        onError: (msg) => { setNetError(msg); setNetStatus('error'); },
+      });
+    } catch {
+      setNetStatus('error');
+      setNetError('Could not connect');
+    }
+  }, [me?.name]);
+
+  const joinRoom = useCallback(async () => {
+    if (!joinCode.trim()) return;
+    setNetStatus('connecting');
+    setNetError('');
+    const gs = new GameSync();
+    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const wsUrl = `${proto}//${window.location.host}/ws/raccoon-bandits`;
+    try {
+      await gs.connect(wsUrl);
+      gs.joinRoom(joinCode.trim().toUpperCase(), me?.name ?? PLAYER_NAMES[1]);
+      gs.on({
+        onJoined: (name) => { setPeerName(name); setNetStatus('joined'); setNetSync(gs); },
+        onLeft: () => { setNetStatus('idle'); setNetError('Peer disconnected'); },
+        onError: (msg) => { setNetError(msg); setNetStatus('error'); },
+      });
+      // wait a bit
+      await new Promise(r => setTimeout(r, 500));
+      if (gs.connected && netStatus !== 'error') setMode('netcoop');
+    } catch {
+      setNetStatus('error');
+      setNetError('Could not connect');
+    }
+  }, [joinCode, me?.name, netStatus]);
+
+  const disconnectNet = useCallback(() => {
+    netSync?.disconnect();
+    setNetSync(null);
+    setRoomCode('');
+    setNetStatus('idle');
+    setPeerName('');
+    if (mode === 'netcoop') setMode('single');
+  }, [netSync, mode]);
 
   if (!me) return <p>Loading…</p>;
 
   if (playing) {
-    const names = mode === 'single' ? [me.name]
-      : [me.name, PLAYER_NAMES[1]];
     return (
-      <div style={{ padding: 8 }}>
-        <RaccoonBanditsRun
-          levelIndex={startLevel}
-          mode={mode}
-          playerNames={names}
-          onFinish={handleFinish}
-          onQuit={handleQuit}
-        />
-        <p style={{ textAlign: 'center', marginTop: 8, opacity: 0.6, fontSize: 13 }}>
-          Press <b>Esc</b> to quit
-        </p>
-      </div>
+      <RaccoonBanditsRun
+        mode={mode}
+        levelIdx={levelIdx}
+        onFinish={handleFinish}
+        netSync={mode === 'netcoop' ? netSync : null}
+        remoteName={peerName}
+      />
     );
   }
 
   return (
-    <div style={{ padding: '12px 16px', maxWidth: 600, margin: '0 auto' }}>
-      <Link to="/games" style={{ fontSize: 13, opacity: 0.7 }}>← Games</Link>
-      <h2 style={{ margin: '8px 0' }}>🦝 Raccoon Bandits</h2>
-      <p style={{ fontSize: 14, lineHeight: 1.5, margin: '0 0 12px' }}>
-        Run, jump, and stomp your way through the city as a raccoon bandit!
-        Smash question boxes for coins, grab <b>trash bags</b> to grow big,
-        put on <b>laser goggles</b> to zap enemies with your eyes, snag the
-        <b> bandit mask</b> for invincibility, or earn a <b>raccoon tail</b> to
-        float through the air. Watch out for rats, cats, crows, and possums —
-        and face the boss at the end of each world!
-      </p>
+    <div style={{ padding: 16, maxWidth: 640, margin: '0 auto' }}>
+      <Link to="/games" style={{ color: '#4af', textDecoration: 'none' }}>← Games</Link>
+      <h1 style={{ margin: '8px 0' }}>🦝 Raccoon Bandits</h1>
 
-      {info && (
-        <div style={{ display: 'flex', gap: 12, alignItems: 'center', marginBottom: 12 }}>
-          <MemberAvatar member={me} size={36} />
-          <div>
-            <div style={{ fontWeight: 600 }}>{me.name}</div>
-            {info.best !== null && <div style={{ fontSize: 13, opacity: 0.7 }}>Best: {info.best.toLocaleString()}</div>}
-          </div>
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 12 }}>
+        <MemberAvatar member={me} size={32} />
+        <span>{me.name}</span>
+      </div>
+
+      <LimitNote status={limit.status} />
+
+      {/* Mode selector */}
+      <div style={{ display: 'flex', gap: 8, margin: '12px 0', flexWrap: 'wrap' }}>
+        {(['single', 'turns', 'coop', 'netcoop'] as MultiplayerMode[]).map(m => (
+          <button key={m} onClick={() => setMode(m)}
+            style={{ padding: '6px 12px', borderRadius: 6, border: mode === m ? '2px solid #4af' : '2px solid #444',
+              background: mode === m ? '#234' : '#111', color: '#fff', cursor: 'pointer', fontSize: 13 }}>
+            {m === 'single' ? '1 Player' : m === 'turns' ? 'Take Turns' : m === 'coop' ? 'Local Co-op' : 'Online Co-op'}
+          </button>
+        ))}
+      </div>
+
+      {/* Network co-op panel */}
+      {mode === 'netcoop' && (
+        <div style={{ background: '#1a1a2e', padding: 12, borderRadius: 8, marginBottom: 12, border: '1px solid #333' }}>
+          <h3 style={{ margin: '0 0 8px' }}>Online Co-op</h3>
+          {netStatus === 'idle' && (
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+              <button onClick={createRoom} style={netBtnStyle}>Create Room</button>
+              <span style={{ color: '#888' }}>or</span>
+              <input value={joinCode} onChange={e => setJoinCode(e.target.value.toUpperCase())}
+                placeholder="Room code" maxLength={4}
+                style={{ padding: '6px 10px', background: '#222', color: '#fff', border: '1px solid #555', borderRadius: 4, width: 80, fontSize: 16, textTransform: 'uppercase' }} />
+              <button onClick={joinRoom} style={netBtnStyle}>Join</button>
+            </div>
+          )}
+          {netStatus === 'connecting' && <p style={{ color: '#aaa' }}>Connecting…</p>}
+          {netStatus === 'waiting' && (
+            <div>
+              <p>Room code: <strong style={{ fontSize: 20, letterSpacing: 4, color: '#4af' }}>{roomCode}</strong></p>
+              <p style={{ color: '#aaa' }}>Share this code — waiting for player 2…</p>
+              <button onClick={disconnectNet} style={netBtnStyle}>Cancel</button>
+            </div>
+          )}
+          {netStatus === 'joined' && (
+            <div>
+              <p style={{ color: '#4f4' }}>Connected with <strong>{peerName}</strong></p>
+              <button onClick={disconnectNet} style={netBtnStyle}>Disconnect</button>
+            </div>
+          )}
+          {netError && <p style={{ color: '#f44' }}>{netError}</p>}
         </div>
       )}
 
-      {/* Mode selector */}
-      <div style={{ marginBottom: 12 }}>
-        <label style={{ fontWeight: 600, fontSize: 14 }}>Mode:</label>
-        <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
-          {([
-            ['single', '1 Player'],
-            ['turns', '2P Take Turns'],
-            ['coop', '2P Co-op'],
-          ] as const).map(([m, label]) => (
-            <button key={m}
-              onClick={() => setMode(m)}
-              style={{
-                padding: '6px 14px', borderRadius: 6, border: '2px solid',
-                borderColor: mode === m ? '#6688cc' : '#888',
-                background: mode === m ? '#6688cc22' : 'transparent',
-                fontWeight: mode === m ? 700 : 400, cursor: 'pointer', fontSize: 13,
-              }}>
-              {label}
-            </button>
-          ))}
-        </div>
-        {mode === 'turns' && (
-          <p style={{ fontSize: 12, opacity: 0.7, margin: '4px 0 0' }}>
-            Take turns on the same keyboard — when one player dies or finishes, the other goes.
-          </p>
-        )}
-        {mode === 'coop' && (
-          <p style={{ fontSize: 12, opacity: 0.7, margin: '4px 0 0' }}>
-            Play at the same time! P1: Arrow keys + Z (jump) + X (run/shoot).
-            P2: I/J/K/L + I (jump) + O (run/shoot). Take different paths or team up against the boss!
-          </p>
-        )}
-      </div>
-
       {/* World / level selector */}
       <div style={{ marginBottom: 12 }}>
-        <label style={{ fontWeight: 600, fontSize: 14 }}>Start level:</label>
+        <h3 style={{ margin: '8px 0 4px' }}>Worlds</h3>
         {WORLDS.map((world, wi) => (
-          <div key={wi} style={{ marginTop: 6 }}>
-            <div style={{ fontSize: 13, fontWeight: 600, opacity: 0.8 }}>{world.name}</div>
-            <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: 2 }}>
-              {world.levels.map((lev) => {
-                const idx = ALL_LEVELS.indexOf(lev);
-                const unlocked = idx <= save.highestLevel || idx === 0;
+          <div key={wi} style={{ marginBottom: 8 }}>
+            <div style={{ fontWeight: 'bold', color: '#ccc', marginBottom: 4 }}>
+              {wi + 1}. {world.name}
+            </div>
+            <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+              {world.levels.map((lv, li) => {
+                const idx = wi * 8 + li;
+                const unlocked = idx <= highestLevel;
+                const isBoss = li === 7;
                 return (
-                  <button key={idx}
+                  <button key={li} onClick={() => { if (unlocked) setLevelIdx(idx); }}
                     disabled={!unlocked}
-                    onClick={() => setStartLevel(idx)}
                     style={{
-                      padding: '4px 10px', borderRadius: 4, border: '2px solid',
-                      borderColor: startLevel === idx ? '#ffcc00' : unlocked ? '#888' : '#444',
-                      background: startLevel === idx ? '#ffcc0022' : 'transparent',
-                      opacity: unlocked ? 1 : 0.4, cursor: unlocked ? 'pointer' : 'default',
-                      fontSize: 12, fontWeight: startLevel === idx ? 700 : 400,
+                      padding: '4px 8px', borderRadius: 4, fontSize: 11,
+                      background: idx === levelIdx ? '#4af' : unlocked ? '#333' : '#1a1a1a',
+                      color: unlocked ? '#fff' : '#555',
+                      border: isBoss ? '2px solid #f44' : '1px solid #555',
+                      cursor: unlocked ? 'pointer' : 'default',
+                      opacity: unlocked ? 1 : 0.5,
                     }}>
-                    {lev.name}{lev.bossLevel ? ' 👑' : ''}
+                    {wi + 1}-{li + 1}
                   </button>
                 );
               })}
@@ -185,76 +233,63 @@ export function RaccoonBanditsPage() {
       </div>
 
       {/* Play button */}
-      <button onClick={handlePlay}
-        disabled={!info || (!info.owned && info.plays_left === 0)}
-        style={{
-          display: 'block', width: '100%', padding: '12px 0', borderRadius: 8,
-          background: 'linear-gradient(135deg, #6688cc, #44aa66)',
-          color: '#fff', fontWeight: 700, fontSize: 18, border: 'none',
-          cursor: 'pointer', marginBottom: 12,
-        }}>
-        🦝 Play!
+      <button onClick={startGame}
+        disabled={!!limit.status?.over}
+        style={{ padding: '12px 32px', fontSize: 18, fontWeight: 'bold', background: '#4a4', color: '#fff',
+          border: 'none', borderRadius: 8, cursor: limit.status?.over ? 'default' : 'pointer',
+          opacity: limit.status?.over ? 0.5 : 1 }}>
+        ▶ Play {ALL_LEVELS[levelIdx]?.name ?? ''}
       </button>
 
-      <LimitNote status={limit.status} />
-
-      {/* Controls */}
-      <button onClick={() => setShowControls(!showControls)}
-        style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: 13, color: '#6688cc', padding: 0 }}>
-        {showControls ? '▾ Hide controls' : '▸ Show controls'}
-      </button>
-      {showControls && (
-        <div style={{ fontSize: 13, lineHeight: 1.8, marginTop: 4, padding: '8px 12px', background: '#00000011', borderRadius: 8 }}>
-          <div><b>Player 1:</b></div>
-          <div>← → or A/D — Move</div>
-          <div>Space / Z / ↑ / W — Jump (hold for higher)</div>
-          <div>X / Shift — Run faster / Shoot laser</div>
-          <div>↓ / S — Duck (when big)</div>
-          <div>Esc — Quit</div>
-          {(mode === 'coop' || mode === 'turns') && (
-            <>
-              <div style={{ marginTop: 6 }}><b>Player 2 (Co-op):</b></div>
-              <div>J / L — Move</div>
-              <div>I — Jump</div>
-              <div>O — Run / Shoot</div>
-              <div>K — Duck</div>
-            </>
-          )}
-          <div style={{ marginTop: 6 }}><b>Power-ups:</b></div>
-          <div>🗑️ Trash Bag — Grow big (take an extra hit)</div>
-          <div>🥽 Laser Goggles — Shoot laser beams from your eyes</div>
-          <div>🎭 Bandit Mask — Temporary invincibility</div>
-          <div>🦝 Raccoon Tail — Float in the air (hold jump)</div>
-          <div>♻️ 1-UP Lid — Extra life</div>
-          <div style={{ marginTop: 6 }}><b>Tips:</b></div>
-          <div>• Jump on enemies to stomp them</div>
-          <div>• Hit ? boxes from below for coins and power-ups</div>
-          <div>• Break bricks when you're big</div>
-          <div>• Collect 100 coins for an extra life</div>
-          <div>• Bosses take 5 stomps (or laser hits) to defeat</div>
-          {mode === 'coop' && (
-            <div>• In co-op, take different paths! First to the flag wins the level for both.</div>
-          )}
-        </div>
-      )}
+      {/* Controls help */}
+      <div style={{ marginTop: 16 }}>
+        <button onClick={() => setShowHelp(!showHelp)}
+          style={{ background: 'none', border: 'none', color: '#4af', cursor: 'pointer', fontSize: 13 }}>
+          {showHelp ? '▾ Hide controls' : '▸ Show controls'}
+        </button>
+        {showHelp && (
+          <div style={{ background: '#1a1a2e', padding: 12, borderRadius: 8, marginTop: 4, fontSize: 12, lineHeight: 1.6 }}>
+            <strong>Player 1:</strong> Arrow keys / WASD to move • Z or Space = Jump • X or Shift = Run/Shoot<br/>
+            <strong>Player 2 (local):</strong> IJKL to move • I = Jump • O = Run<br/>
+            <strong>Touch:</strong> D-pad + A (jump) + B (run)<br/><br/>
+            <strong>Tips:</strong><br/>
+            • Run fast + jump = jump further & higher!<br/>
+            • Stomp enemies by landing on them<br/>
+            • Hit ? boxes for coins, ! boxes for power-ups<br/>
+            • Power-ups: Trash Bag (grow), Goggles (laser eyes), Mask (invincible), Leaf (float)<br/>
+            • Kick turtle shells into other enemies<br/>
+            • Boss fights at the end of each world (level 8)
+          </div>
+        )}
+      </div>
 
       {/* Leaderboard */}
-      {info && info.top.length > 0 && (
-        <div style={{ marginTop: 12 }}>
-          <h3 style={{ fontSize: 14, margin: '0 0 6px' }}>🏆 Best scores</h3>
-          {info.top.map((t, i) => {
-            const m = members.find((mm) => mm.id === t.member_id);
-            return (
-              <div key={i} style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13, padding: '2px 0' }}>
-                <span style={{ width: 18, textAlign: 'right', fontWeight: 600 }}>{i + 1}.</span>
-                {m && <MemberAvatar member={m} size={20} />}
-                <span>{m?.name ?? '?'}</span>
-                <span style={{ marginLeft: 'auto', fontWeight: 600 }}>{t.score.toLocaleString()}</span>
-              </div>
-            );
-          })}
+      {leaderboard.length > 0 && (
+        <div style={{ marginTop: 16 }}>
+          <h3>Leaderboard</h3>
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+            <thead>
+              <tr style={{ borderBottom: '1px solid #444' }}>
+                <th style={{ textAlign: 'left', padding: 4 }}>Player</th>
+                <th style={{ textAlign: 'right', padding: 4 }}>Score</th>
+              </tr>
+            </thead>
+            <tbody>
+              {leaderboard.map((entry: any, i: number) => (
+                <tr key={i} style={{ borderBottom: '1px solid #333' }}>
+                  <td style={{ padding: 4 }}>{entry.name ?? 'Player'}</td>
+                  <td style={{ textAlign: 'right', padding: 4 }}>{entry.score ?? 0}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       )}
     </div>
   );
 }
+
+const netBtnStyle: React.CSSProperties = {
+  padding: '6px 14px', background: '#335', color: '#fff', border: '1px solid #557',
+  borderRadius: 6, cursor: 'pointer', fontSize: 13,
+};

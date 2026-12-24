@@ -1,1521 +1,876 @@
-/**
- * 🦝 Raccoon Bandits — SMB3-style platformer logic.
- * Physics, levels, collision, entities, power-ups, multiplayer.
- */
+/* ── Raccoon Bandits – game logic ──────────────────────────────── */
 
-// ── Tile size & viewport ────────────────────────────────────────────────────
+// ── tile size & viewport ────────────────────────────────────────
 export const T = 16;
 export const VIEW_COLS = 20;
 export const VIEW_ROWS = 15;
-export const VW = VIEW_COLS * T; // 320
-export const VH = VIEW_ROWS * T; // 240
+export const VW = VIEW_COLS * T;
+export const VH = VIEW_ROWS * T;
+const LEVEL_ROWS = 15;
+const GROUND_H = 3;
 
-// ── Tiles ───────────────────────────────────────────────────────────────────
+// ── tile enum ───────────────────────────────────────────────────
 export const enum Tile {
-  AIR = 0,
-  GROUND = 1,
-  GRASS = 2,
-  BRICK = 3,
-  QUESTION = 4,
-  POWERUP_BOX = 5,
-  USED_BOX = 6,
-  PIPE_TL = 7,
-  PIPE_TR = 8,
-  PIPE_BL = 9,
-  PIPE_BR = 10,
-  PLATFORM = 11,
-  FLAG_POLE = 12,
-  FLAG_TOP = 13,
-  HIDDEN = 14,
-  SPIKE = 15,
-  STONE = 16,
-  CASTLE_WALL = 17,
-  CASTLE_TOP = 18,
+  AIR = 0, GRASS = 1, GROUND = 2, BRICK = 3, QUESTION = 4,
+  POWERUP_BOX = 5, PIPE_TL = 6, PIPE_TR = 7, PIPE_L = 8, PIPE_R = 9,
+  STONE = 10, COIN_TILE = 11, FLAG_POLE = 12, FLAG_TOP = 13,
+  CASTLE_WALL = 14, CASTLE_TOP = 15, PLATFORM = 16, SPENT_BOX = 17,
+  HIT_BRICK = 18, ICE = 19, WATER = 20, QUICKSAND = 21, CLOUD = 22,
 }
-
 export function isSolid(t: Tile): boolean {
-  return t === Tile.GROUND || t === Tile.GRASS || t === Tile.BRICK ||
-    t === Tile.QUESTION || t === Tile.POWERUP_BOX || t === Tile.USED_BOX ||
-    t === Tile.PIPE_TL || t === Tile.PIPE_TR || t === Tile.PIPE_BL ||
-    t === Tile.PIPE_BR || t === Tile.STONE || t === Tile.CASTLE_WALL ||
-    t === Tile.CASTLE_TOP || t === Tile.HIDDEN;
+  return t === Tile.GRASS || t === Tile.GROUND || t === Tile.BRICK ||
+    t === Tile.QUESTION || t === Tile.POWERUP_BOX || t === Tile.SPENT_BOX ||
+    t === Tile.PIPE_TL || t === Tile.PIPE_TR || t === Tile.PIPE_L || t === Tile.PIPE_R ||
+    t === Tile.STONE || t === Tile.CASTLE_WALL || t === Tile.CASTLE_TOP ||
+    t === Tile.HIT_BRICK || t === Tile.ICE;
 }
-
 export function isPlatform(t: Tile): boolean {
-  return t === Tile.PLATFORM;
+  return t === Tile.PLATFORM || t === Tile.CLOUD;
 }
 
-export function isBreakable(t: Tile): boolean {
-  return t === Tile.BRICK;
-}
-
-export function isQuestion(t: Tile): boolean {
-  return t === Tile.QUESTION || t === Tile.POWERUP_BOX;
-}
-
-// ── Physics constants (tiles/sec) ───────────────────────────────────────────
+// ── physics constants ───────────────────────────────────────────
 export const WALK_MAX = 5.5;
 export const RUN_MAX = 9.5;
-export const GROUND_ACCEL = 22;
-export const GROUND_DECEL = 16;
-export const SKID_DECEL = 30;
-export const AIR_ACCEL = 13;
 export const GRAVITY = 30;
 export const JUMP_V0 = 14.5;
-export const JUMP_CUT = 5.5;
-export const FALL_MAX = 18;
+const JUMP_CUT = 5.5;
+const GROUND_ACCEL = 18;
+const GROUND_DECEL = 14;
+const AIR_ACCEL = 12;
+const SKID_DECEL = 24;
+const FALL_MAX = 18;
 export const STOMP_BOUNCE = 11;
-export const ENEMY_SPEED = 2.0;
-export const FAST_ENEMY_SPEED = 3.5;
-export const POWERUP_SLIDE = 2.5;
-export const LASER_SPEED = 18;
-export const INVINCIBLE_TIME = 8;
-export const STAR_BOUNCE_V = 8;
+export const LASER_SPEED = 14;
+const TAIL_FLOAT_VY = 2.5;
+const INVINCIBILITY_TIME = 10;
+const SPEED_JUMP_BONUS = 0.3;
 
-// Player hitbox (pixels inside a tile-sized box, centered horizontally)
-export const PW = 10; // player width
+// ── player sizes ────────────────────────────────────────────────
+export const PW = 14;
 export const PH_SMALL = 14;
-export const PH_BIG = 26;
-
-// ── Power-up state ──────────────────────────────────────────────────────────
-export type PowerState = 'small' | 'big' | 'laser' | 'tail';
-
-export function powerHeight(p: PowerState): number {
-  return p === 'small' ? PH_SMALL : PH_BIG;
+export const PH_BIG = 28;
+export function powerHeight(ps: PowerState): number {
+  return ps === 'small' ? PH_SMALL : PH_BIG;
 }
 
-// ── Direction ───────────────────────────────────────────────────────────────
-export type Dir = -1 | 1;
-
-// ── Player ──────────────────────────────────────────────────────────────────
-export interface Player {
-  id: number;
-  x: number; y: number; // feet position (bottom-center) in pixels
-  vx: number; vy: number;
-  facing: Dir;
-  grounded: boolean;
-  power: PowerState;
-  invincible: number; // seconds remaining
-  dead: boolean;
-  deathTimer: number;
-  ducking: boolean;
-  jumpHeld: boolean;
-  shooting: boolean;
-  shootCooldown: number;
-  animFrame: number;
-  animTimer: number;
-  skidding: boolean;
-  enteringPipe: boolean;
-  pipeTimer: number;
-  // multiplayer
-  name: string;
-  color: string;
-  lives: number;
-  score: number;
-  coins: number;
-  finished: boolean; // reached the flag
-}
-
-export function newPlayer(id: number, x: number, y: number, name: string, color: string): Player {
-  return {
-    id, x: x * T + T / 2, y: y * T + T, vx: 0, vy: 0,
-    facing: 1, grounded: false, power: 'small', invincible: 0,
-    dead: false, deathTimer: 0, ducking: false, jumpHeld: false,
-    shooting: false, shootCooldown: 0, animFrame: 0, animTimer: 0,
-    skidding: false, enteringPipe: false, pipeTimer: 0,
-    name, color, lives: 3, score: 0, coins: 0, finished: false,
-  };
-}
-
-// ── Entities ────────────────────────────────────────────────────────────────
-export type EnemyKind = 'rat' | 'cat' | 'possum' | 'crow' | 'boss';
+// ── types ───────────────────────────────────────────────────────
+export type Dir = 'left' | 'right';
+export type PowerState = 'small' | 'big' | 'laser' | 'tail' | 'invincible';
+export type MultiplayerMode = 'single' | 'turns' | 'coop' | 'netcoop';
 export type ItemKind = 'trash_bag' | 'goggles' | 'mask' | 'tail_leaf' | 'oneup';
-export type ProjectileKind = 'laser';
+export type EnemyKind =
+  'rat' | 'cat' | 'possum' | 'crow' | 'snake' | 'bat' | 'crab' |
+  'scorpion' | 'yeti' | 'monkey' | 'fish' | 'eagle' | 'turtle' | 'shell' |
+  'snowball' | 'coconut' |
+  'boss_trash' | 'boss_scrap' | 'boss_pharaoh' | 'boss_bear' |
+  'boss_ape' | 'boss_kraken' | 'boss_storm';
 
+export interface Input {
+  left: boolean; right: boolean; up: boolean; down: boolean;
+  jump: boolean; run: boolean;
+}
+export interface Player {
+  x: number; y: number; vx: number; vy: number;
+  w: number; h: number; facing: Dir;
+  power: PowerState; prevPower: PowerState;
+  onGround: boolean; ducking: boolean;
+  invTimer: number; hurtTimer: number; starTimer: number;
+  dead: boolean; lives: number; coins: number; score: number;
+  tailFloating: boolean; frame: number;
+  onIce: boolean; inWater: boolean;
+}
 export interface Entity {
-  kind: 'enemy' | 'item' | 'projectile' | 'coin_pickup' | 'brick_particle' | 'score_popup';
-  subKind: string;
-  x: number; y: number;
-  vx: number; vy: number;
+  kind: 'enemy' | 'item' | 'coin' | 'laser' | 'popup' | 'fireball';
+  subKind: EnemyKind | ItemKind | 'coin' | 'laser' | 'popup';
+  x: number; y: number; vx: number; vy: number;
   w: number; h: number;
-  facing: Dir;
-  alive: boolean;
-  grounded: boolean;
-  frame: number;
-  timer: number;
-  hp: number;
-  stompable: boolean;
-  fromPlayer?: number;
-  value?: number; // score popup
-  text?: string;
+  facing: Dir; alive: boolean; hp: number;
+  timer: number; frame: number;
+  startY: number; startX: number;
+  activateRange: number;
+  shellMoving?: boolean;
+}
+export interface Level {
+  tiles: Tile[][]; rows: number; cols: number;
+  entities: Entity[]; spawns: Array<[number, number]>;
+  flagX: number;
+  def: LevelDef;
+  cloudTimers?: Map<string, number>;
+}
+export interface LevelDef {
+  name: string; world: number; level: number;
+  bg: string; build: () => BuildResult;
+  bossLevel: boolean;
+}
+interface BuildResult {
+  tiles: Tile[][]; entities: Entity[];
+  spawns: Array<[number, number]>; flagX: number;
 }
 
-export function spawnEnemy(kind: EnemyKind, x: number, y: number): Entity {
-  const defs: Record<EnemyKind, Partial<Entity>> = {
-    rat:    { w: 14, h: 14, hp: 1, stompable: true, vx: -ENEMY_SPEED },
-    cat:    { w: 14, h: 14, hp: 2, stompable: true, vx: -ENEMY_SPEED },
-    possum: { w: 14, h: 14, hp: 1, stompable: true, vx: -ENEMY_SPEED },
-    crow:   { w: 14, h: 12, hp: 1, stompable: true, vx: -FAST_ENEMY_SPEED },
-    boss:   { w: 28, h: 28, hp: 5, stompable: true, vx: -ENEMY_SPEED * 0.7 },
+// ── constructors ────────────────────────────────────────────────
+export function newPlayer(spawnX: number, spawnY: number, _idx: number): Player {
+  return {
+    x: spawnX * T, y: spawnY * T, vx: 0, vy: 0,
+    w: PW, h: PH_SMALL, facing: 'right',
+    power: 'small', prevPower: 'small',
+    onGround: false, ducking: false,
+    invTimer: 0, hurtTimer: 0, starTimer: 0,
+    dead: false, lives: 3, coins: 0, score: 0,
+    tailFloating: false, frame: 0,
+    onIce: false, inWater: false,
   };
-  const d = defs[kind];
+}
+
+const ENEMY_DEFS: Record<string, { w: number; h: number; hp: number; speed: number; activateRange: number }> = {
+  rat:          { w: 14, h: 12, hp: 1, speed: 2.0, activateRange: 999 },
+  cat:          { w: 16, h: 14, hp: 2, speed: 2.5, activateRange: 999 },
+  possum:       { w: 14, h: 12, hp: 1, speed: 1.5, activateRange: 999 },
+  crow:         { w: 16, h: 12, hp: 1, speed: 2.5, activateRange: 999 },
+  snake:        { w: 16, h: 6,  hp: 1, speed: 3.5, activateRange: 999 },
+  bat:          { w: 14, h: 10, hp: 1, speed: 0,   activateRange: 6 },
+  crab:         { w: 14, h: 12, hp: 1, speed: 1.8, activateRange: 999 },
+  scorpion:     { w: 16, h: 10, hp: 1, speed: 2.0, activateRange: 5 },
+  yeti:         { w: 20, h: 22, hp: 2, speed: 1.5, activateRange: 8 },
+  monkey:       { w: 14, h: 14, hp: 1, speed: 0,   activateRange: 7 },
+  fish:         { w: 12, h: 12, hp: 1, speed: 0,   activateRange: 999 },
+  eagle:        { w: 18, h: 14, hp: 1, speed: 0,   activateRange: 7 },
+  turtle:       { w: 14, h: 14, hp: 1, speed: 1.5, activateRange: 999 },
+  shell:        { w: 14, h: 10, hp: 99, speed: 0,  activateRange: 999 },
+  snowball:     { w: 8,  h: 8,  hp: 1, speed: 5.0, activateRange: 999 },
+  coconut:      { w: 8,  h: 8,  hp: 1, speed: 4.0, activateRange: 999 },
+  boss_trash:   { w: 28, h: 28, hp: 5, speed: 2.0, activateRange: 999 },
+  boss_scrap:   { w: 30, h: 30, hp: 6, speed: 1.8, activateRange: 999 },
+  boss_pharaoh: { w: 28, h: 32, hp: 6, speed: 2.2, activateRange: 999 },
+  boss_bear:    { w: 32, h: 30, hp: 7, speed: 2.5, activateRange: 999 },
+  boss_ape:     { w: 32, h: 32, hp: 7, speed: 2.0, activateRange: 999 },
+  boss_kraken:  { w: 30, h: 34, hp: 8, speed: 1.5, activateRange: 999 },
+  boss_storm:   { w: 28, h: 30, hp: 8, speed: 2.5, activateRange: 999 },
+};
+
+function spawnEnemy(kind: EnemyKind, tileX: number, tileY: number): Entity {
+  const d = ENEMY_DEFS[kind] ?? ENEMY_DEFS.rat;
   return {
     kind: 'enemy', subKind: kind,
-    x: x * T + T / 2, y: y * T + T,
-    vx: d.vx ?? -ENEMY_SPEED, vy: 0,
-    w: d.w ?? 14, h: d.h ?? 14,
-    facing: -1, alive: true, grounded: false,
-    frame: 0, timer: 0, hp: d.hp ?? 1,
-    stompable: d.stompable ?? true,
+    x: tileX * T, y: tileY * T - d.h + T,
+    vx: d.speed > 0 ? -d.speed * T : 0, vy: 0,
+    w: d.w, h: d.h, facing: 'left', alive: true, hp: d.hp,
+    timer: 0, frame: 0,
+    startY: tileY * T - d.h + T, startX: tileX * T,
+    activateRange: d.activateRange,
   };
 }
-
-export function spawnItem(kind: ItemKind, x: number, y: number): Entity {
-  const moving = kind === 'trash_bag' || kind === 'oneup' || kind === 'mask';
+function spawnItem(kind: ItemKind, px: number, py: number): Entity {
   return {
     kind: 'item', subKind: kind,
-    x, y: y - T, vx: moving ? POWERUP_SLIDE : 0, vy: kind === 'mask' ? -8 : -4,
-    w: 12, h: 12, facing: 1, alive: true, grounded: false,
-    frame: 0, timer: 0, hp: 1, stompable: false,
+    x: px, y: py - T, vx: 1.5 * T, vy: -4 * T,
+    w: 14, h: 14, facing: 'right', alive: true, hp: 1,
+    timer: 0, frame: 0, startY: py, startX: px, activateRange: 999,
   };
 }
-
-export function spawnLaser(px: number, py: number, facing: Dir, playerId: number): Entity {
+function spawnCoin(tileX: number, tileY: number): Entity {
   return {
-    kind: 'projectile', subKind: 'laser',
-    x: px + facing * 8, y: py - 6,
-    vx: facing * LASER_SPEED, vy: 0,
-    w: 8, h: 4, facing, alive: true, grounded: false,
-    frame: 0, timer: 0, hp: 1, stompable: false, fromPlayer: playerId,
+    kind: 'coin', subKind: 'coin',
+    x: tileX * T + 2, y: tileY * T + 2,
+    vx: 0, vy: 0, w: 10, h: 12,
+    facing: 'right', alive: true, hp: 1,
+    timer: 0, frame: 0, startY: tileY * T, startX: tileX * T, activateRange: 999,
   };
 }
-
-export function spawnCoinPickup(x: number, y: number): Entity {
+export function spawnLaser(px: number, py: number, dir: Dir): Entity {
   return {
-    kind: 'coin_pickup', subKind: 'coin',
-    x, y, vx: 0, vy: -10, w: 8, h: 8, facing: 1,
-    alive: true, grounded: false, frame: 0, timer: 0.4,
-    hp: 1, stompable: false,
+    kind: 'laser', subKind: 'laser',
+    x: px, y: py, vx: (dir === 'right' ? 1 : -1) * LASER_SPEED * T, vy: 0,
+    w: 8, h: 4, facing: dir, alive: true, hp: 1,
+    timer: 2, frame: 0, startY: py, startX: px, activateRange: 999,
   };
 }
-
-export function spawnBrickParticle(x: number, y: number): Entity[] {
-  const ps: Entity[] = [];
-  for (let i = 0; i < 4; i++) {
-    ps.push({
-      kind: 'brick_particle', subKind: 'brick',
-      x, y, vx: (i < 2 ? -3 : 3) + Math.random() * 2 - 1,
-      vy: -(6 + Math.random() * 4),
-      w: 4, h: 4, facing: 1, alive: true, grounded: false,
-      frame: 0, timer: 0.6, hp: 1, stompable: false,
-    });
-  }
-  return ps;
-}
-
-export function spawnScorePopup(x: number, y: number, value: number): Entity {
+export function spawnScorePopup(x: number, y: number, score: number): Entity {
   return {
-    kind: 'score_popup', subKind: 'score',
-    x, y, vx: 0, vy: -3, w: 0, h: 0, facing: 1,
-    alive: true, grounded: false, frame: 0, timer: 0.8,
-    hp: 1, stompable: false, value, text: `${value}`,
+    kind: 'popup', subKind: 'popup',
+    x, y, vx: 0, vy: -2 * T, w: 0, h: 0,
+    facing: 'right', alive: true, hp: score,
+    timer: 0.8, frame: 0, startY: y, startX: x, activateRange: 999,
   };
 }
 
-// ── Level ───────────────────────────────────────────────────────────────────
-export interface LevelDef {
-  name: string;
-  world: number;
-  level: number;
-  bg: 'suburb' | 'junkyard' | 'downtown' | 'sewer';
-  width: number;
-  build: () => { tiles: Tile[][]; entities: Entity[]; spawns: Array<[number, number]>; flagX: number };
-  bossLevel?: boolean;
+// ── world definitions ───────────────────────────────────────────
+interface WorldDef {
+  name: string; bg: string;
+  enemies: EnemyKind[];
+  boss: EnemyKind;
+  friction: number;
+  waterWorld: boolean;
+  levelNames: string[];
 }
-
-export interface Level {
-  def: LevelDef;
-  tiles: Tile[][];
-  rows: number;
-  cols: number;
-}
-
-export function tileAt(level: Level, col: number, row: number): Tile {
-  if (col < 0 || col >= level.cols || row < 0 || row >= level.rows) {
-    return row >= level.rows ? Tile.GROUND : Tile.AIR;
-  }
-  return level.tiles[row][col];
-}
-
-export function setTile(level: Level, col: number, row: number, t: Tile): void {
-  if (col >= 0 && col < level.cols && row >= 0 && row < level.rows) {
-    level.tiles[row][col] = t;
-  }
-}
-
-// ── Level building helpers ──────────────────────────────────────────────────
-function emptyGrid(cols: number, rows: number): Tile[][] {
-  return Array.from({ length: rows }, () => new Array(cols).fill(Tile.AIR));
-}
-
-function fillGround(grid: Tile[][], cols: number, rows: number, groundH: number, gaps: Array<[number, number]>) {
-  for (let x = 0; x < cols; x++) {
-    let inGap = false;
-    for (const [gs, gw] of gaps) {
-      if (x >= gs && x < gs + gw) { inGap = true; break; }
-    }
-    if (inGap) continue;
-    for (let dy = 0; dy < groundH; dy++) {
-      const r = rows - 1 - dy;
-      if (r >= 0) grid[r][x] = dy === groundH - 1 ? Tile.GRASS : Tile.GROUND;
-    }
-  }
-}
-
-function placePipe(grid: Tile[][], x: number, groundRow: number, height: number) {
-  for (let dy = 0; dy < height; dy++) {
-    const r = groundRow - 1 - dy;
-    if (r < 0) continue;
-    grid[r][x] = dy === height - 1 ? Tile.PIPE_TL : Tile.PIPE_BL;
-    grid[r][x + 1] = dy === height - 1 ? Tile.PIPE_TR : Tile.PIPE_BR;
-  }
-}
-
-function placeRow(grid: Tile[][], x: number, row: number, len: number, tile: Tile) {
-  for (let i = 0; i < len; i++) {
-    if (x + i >= 0 && x + i < grid[0].length && row >= 0 && row < grid.length) {
-      grid[row][x + i] = tile;
-    }
-  }
-}
-
-function placeCoinArc(ents: Entity[], x: number, row: number, count: number) {
-  for (let i = 0; i < count; i++) {
-    const cx = x + i;
-    const arcY = row - Math.round(Math.sin((i / (count - 1)) * Math.PI) * 2);
-    ents.push({
-      kind: 'coin_pickup', subKind: 'floating_coin',
-      x: cx * T + T / 2, y: arcY * T + T / 2,
-      vx: 0, vy: 0, w: 8, h: 12, facing: 1,
-      alive: true, grounded: true, frame: 0, timer: -1,
-      hp: 1, stompable: false,
-    });
-  }
-}
-
-function placeCoins(ents: Entity[], x: number, row: number, count: number) {
-  for (let i = 0; i < count; i++) {
-    ents.push({
-      kind: 'coin_pickup', subKind: 'floating_coin',
-      x: (x + i) * T + T / 2, y: row * T + T / 2,
-      vx: 0, vy: 0, w: 8, h: 12, facing: 1,
-      alive: true, grounded: true, frame: 0, timer: -1,
-      hp: 1, stompable: false,
-    });
-  }
-}
-
-// ── Level definitions ───────────────────────────────────────────────────────
-const GROUND_H = 3;
-const ROWS = 15;
-
-function level1_1(): ReturnType<LevelDef['build']> {
-  const W = 180;
-  const grid = emptyGrid(W, ROWS);
-  const groundRow = ROWS - GROUND_H; // row 12 is grass
-  const ents: Entity[] = [];
-
-  // Ground with gaps
-  const gaps: Array<[number, number]> = [[22, 3], [52, 3], [78, 2], [105, 4], [140, 3]];
-  fillGround(grid, W, ROWS, GROUND_H, gaps);
-
-  // Starting flat area (0-20)
-  // Question boxes
-  grid[8][10] = Tile.QUESTION;
-  grid[8][14] = Tile.POWERUP_BOX;
-
-  // Brick row
-  placeRow(grid, 16, 8, 4, Tile.BRICK);
-  grid[8][18] = Tile.QUESTION;
-
-  // After first gap (25-50)
-  placeRow(grid, 28, 8, 3, Tile.BRICK);
-  grid[8][29] = Tile.POWERUP_BOX;
-  placeRow(grid, 34, 5, 5, Tile.BRICK);
-  grid[5][36] = Tile.QUESTION;
-
-  // Steps up
-  for (let i = 0; i < 4; i++) {
-    placeRow(grid, 42 + i, groundRow - 1 - i, 1, Tile.STONE);
-  }
-
-  // Pipe (garbage can)
-  placePipe(grid, 48, groundRow, 3);
-
-  // Coin arcs over gaps
-  placeCoinArc(ents, 22, 8, 3);
-  placeCoinArc(ents, 52, 8, 3);
-
-  // Mid section (55-75)
-  placeRow(grid, 58, 8, 6, Tile.BRICK);
-  grid[8][59] = Tile.QUESTION;
-  grid[8][62] = Tile.POWERUP_BOX;
-  placeRow(grid, 65, 5, 4, Tile.PLATFORM);
-  placeCoins(ents, 65, 4, 4);
-
-  // High bricks with question
-  grid[4][70] = Tile.QUESTION;
-  grid[4][72] = Tile.QUESTION;
-
-  // After gap (80-100)
-  placeRow(grid, 83, 8, 5, Tile.BRICK);
-  grid[8][85] = Tile.QUESTION;
-
-  // Staircase
-  for (let i = 0; i < 5; i++) {
-    for (let j = 0; j <= i; j++) {
-      grid[groundRow - 1 - j][90 + i] = Tile.STONE;
-    }
-  }
-  // Down the other side
-  for (let i = 0; i < 5; i++) {
-    for (let j = 0; j < 5 - i; j++) {
-      grid[groundRow - 1 - j][95 + i] = Tile.STONE;
-    }
-  }
-
-  // Pipe
-  placePipe(grid, 100, groundRow, 4);
-
-  // Gap with coins
-  placeCoinArc(ents, 105, 7, 4);
-
-  // Section before flag (110-140)
-  placeRow(grid, 112, 8, 4, Tile.BRICK);
-  grid[8][113] = Tile.POWERUP_BOX;
-  placeRow(grid, 118, 5, 6, Tile.PLATFORM);
-  placeCoins(ents, 118, 4, 6);
-
-  // Final pipe
-  placePipe(grid, 130, groundRow, 3);
-
-  // Staircase to flag
-  for (let i = 0; i < 8; i++) {
-    for (let j = 0; j <= i; j++) {
-      grid[groundRow - 1 - j][148 + i] = Tile.STONE;
-    }
-  }
-
-  // Flag
-  const flagX = 160;
-  for (let r = 3; r < groundRow; r++) {
-    grid[r][flagX] = Tile.FLAG_POLE;
-  }
-  grid[2][flagX] = Tile.FLAG_TOP;
-
-  // Ground after flag
-  fillGround(grid, W, ROWS, GROUND_H, []);
-  // Restore gaps for the main area but keep ground after flag
-  for (const [gs, gw] of gaps) {
-    for (let gx = gs; gx < gs + gw && gx < W; gx++) {
-      for (let dy = 0; dy < GROUND_H; dy++) {
-        grid[ROWS - 1 - dy][gx] = Tile.AIR;
-      }
-    }
-  }
-
-  // Castle at end
-  for (let cx = 165; cx < 172; cx++) {
-    for (let cy = 5; cy < groundRow; cy++) {
-      grid[cy][cx] = Tile.CASTLE_WALL;
-    }
-    grid[4][cx] = Tile.CASTLE_TOP;
-  }
-
-  // Enemies
-  ents.push(spawnEnemy('rat', 20, groundRow - 1));
-  ents.push(spawnEnemy('rat', 32, groundRow - 1));
-  ents.push(spawnEnemy('rat', 40, groundRow - 1));
-  ents.push(spawnEnemy('possum', 60, groundRow - 1));
-  ents.push(spawnEnemy('rat', 68, groundRow - 1));
-  ents.push(spawnEnemy('cat', 75, groundRow - 1));
-  ents.push(spawnEnemy('rat', 88, groundRow - 1));
-  ents.push(spawnEnemy('rat', 115, groundRow - 1));
-  ents.push(spawnEnemy('cat', 125, groundRow - 1));
-  ents.push(spawnEnemy('rat', 135, groundRow - 1));
-  ents.push(spawnEnemy('possum', 145, groundRow - 1));
-
-  return { tiles: grid, entities: ents, spawns: [[3, groundRow - 1]], flagX };
-}
-
-function level1_2(): ReturnType<LevelDef['build']> {
-  const W = 160;
-  const grid = emptyGrid(W, ROWS);
-  const groundRow = ROWS - GROUND_H;
-  const ents: Entity[] = [];
-  const gaps: Array<[number, number]> = [[30, 2], [55, 4], [85, 3], [120, 3]];
-  fillGround(grid, W, ROWS, GROUND_H, gaps);
-  for (const [gs, gw] of gaps) {
-    for (let gx = gs; gx < gs + gw && gx < W; gx++) {
-      for (let dy = 0; dy < GROUND_H; dy++) grid[ROWS - 1 - dy][gx] = Tile.AIR;
-    }
-  }
-
-  // More platforms, pipes, and enemies — a step up in difficulty
-  placeRow(grid, 8, 9, 5, Tile.BRICK);
-  grid[9][10] = Tile.QUESTION;
-  placeRow(grid, 15, 6, 3, Tile.PLATFORM);
-  placeCoins(ents, 15, 5, 3);
-
-  grid[9][20] = Tile.POWERUP_BOX;
-  placeRow(grid, 24, 7, 4, Tile.BRICK);
-  grid[7][25] = Tile.QUESTION;
-
-  placePipe(grid, 35, groundRow, 4);
-  placeCoinArc(ents, 30, 7, 2);
-
-  placeRow(grid, 40, 8, 6, Tile.BRICK);
-  grid[8][42] = Tile.POWERUP_BOX;
-  placeRow(grid, 46, 5, 5, Tile.PLATFORM);
-  placeCoins(ents, 46, 4, 5);
-
-  placeCoinArc(ents, 55, 7, 4);
-
-  placeRow(grid, 62, 9, 4, Tile.BRICK);
-  grid[9][63] = Tile.QUESTION;
-  placeRow(grid, 68, 6, 6, Tile.PLATFORM);
-  placeCoins(ents, 68, 5, 6);
-
-  placePipe(grid, 76, groundRow, 5);
-  placeRow(grid, 80, 7, 3, Tile.BRICK);
-  grid[7][81] = Tile.POWERUP_BOX;
-
-  placeCoinArc(ents, 85, 7, 3);
-
-  for (let i = 0; i < 6; i++) {
-    for (let j = 0; j <= i; j++) grid[groundRow - 1 - j][92 + i] = Tile.STONE;
-  }
-  placeRow(grid, 100, 5, 8, Tile.PLATFORM);
-  placeCoins(ents, 100, 4, 8);
-
-  placeRow(grid, 110, 8, 5, Tile.BRICK);
-  grid[8][112] = Tile.QUESTION;
-
-  placeCoinArc(ents, 120, 6, 3);
-
-  for (let i = 0; i < 8; i++) {
-    for (let j = 0; j <= i; j++) grid[groundRow - 1 - j][130 + i] = Tile.STONE;
-  }
-
-  const flagX = 145;
-  for (let r = 3; r < groundRow; r++) grid[r][flagX] = Tile.FLAG_POLE;
-  grid[2][flagX] = Tile.FLAG_TOP;
-  for (let cx = 149; cx < 155; cx++) {
-    for (let cy = 5; cy < groundRow; cy++) grid[cy][cx] = Tile.CASTLE_WALL;
-    grid[4][cx] = Tile.CASTLE_TOP;
-  }
-
-  ents.push(spawnEnemy('rat', 12, groundRow - 1));
-  ents.push(spawnEnemy('cat', 22, groundRow - 1));
-  ents.push(spawnEnemy('rat', 38, groundRow - 1));
-  ents.push(spawnEnemy('possum', 50, groundRow - 1));
-  ents.push(spawnEnemy('rat', 60, groundRow - 1));
-  ents.push(spawnEnemy('crow', 65, 5));
-  ents.push(spawnEnemy('cat', 72, groundRow - 1));
-  ents.push(spawnEnemy('rat', 90, groundRow - 1));
-  ents.push(spawnEnemy('cat', 105, groundRow - 1));
-  ents.push(spawnEnemy('possum', 115, groundRow - 1));
-  ents.push(spawnEnemy('rat', 125, groundRow - 1));
-  ents.push(spawnEnemy('rat', 128, groundRow - 1));
-  ents.push(spawnEnemy('crow', 135, 5));
-
-  return { tiles: grid, entities: ents, spawns: [[3, groundRow - 1]], flagX };
-}
-
-function level1_3_boss(): ReturnType<LevelDef['build']> {
-  const W = 100;
-  const grid = emptyGrid(W, ROWS);
-  const groundRow = ROWS - GROUND_H;
-  const ents: Entity[] = [];
-  fillGround(grid, W, ROWS, GROUND_H, []);
-
-  // Longer run up with enemies
-  placeRow(grid, 10, 8, 4, Tile.BRICK);
-  grid[8][11] = Tile.POWERUP_BOX;
-  grid[8][13] = Tile.POWERUP_BOX;
-
-  placePipe(grid, 20, groundRow, 3);
-  placeRow(grid, 25, 7, 3, Tile.PLATFORM);
-
-  ents.push(spawnEnemy('rat', 15, groundRow - 1));
-  ents.push(spawnEnemy('cat', 28, groundRow - 1));
-  ents.push(spawnEnemy('rat', 35, groundRow - 1));
-
-  // Boss arena (50-90): walled area
-  for (let r = 4; r < groundRow; r++) {
-    grid[r][50] = Tile.STONE;
-    grid[r][90] = Tile.STONE;
-  }
-  // Platforms inside arena for dodging
-  placeRow(grid, 55, 8, 4, Tile.PLATFORM);
-  placeRow(grid, 65, 6, 5, Tile.PLATFORM);
-  placeRow(grid, 75, 8, 4, Tile.PLATFORM);
-  grid[9][60] = Tile.QUESTION;
-  grid[9][70] = Tile.POWERUP_BOX;
-  grid[9][80] = Tile.QUESTION;
-
-  // Boss: "Trash King" — a huge raccoon catcher
-  ents.push(spawnEnemy('boss', 70, groundRow - 1));
-
-  // Flag after arena
-  const flagX = 95;
-  for (let r = 3; r < groundRow; r++) grid[r][flagX] = Tile.FLAG_POLE;
-  grid[2][flagX] = Tile.FLAG_TOP;
-
-  return { tiles: grid, entities: ents, spawns: [[3, groundRow - 1]], flagX };
-}
-
-function level2_1(): ReturnType<LevelDef['build']> {
-  const W = 180;
-  const grid = emptyGrid(W, ROWS);
-  const groundRow = ROWS - GROUND_H;
-  const ents: Entity[] = [];
-  const gaps: Array<[number, number]> = [[25, 4], [50, 3], [75, 5], [110, 3], [145, 4]];
-  fillGround(grid, W, ROWS, GROUND_H, gaps);
-  for (const [gs, gw] of gaps) {
-    for (let gx = gs; gx < gs + gw && gx < W; gx++) {
-      for (let dy = 0; dy < GROUND_H; dy++) grid[ROWS - 1 - dy][gx] = Tile.AIR;
-    }
-  }
-
-  // Junkyard theme — more vertical, industrial
-  placePipe(grid, 10, groundRow, 5);
-  placeRow(grid, 15, 7, 5, Tile.BRICK);
-  grid[7][17] = Tile.POWERUP_BOX;
-
-  placeRow(grid, 22, 4, 3, Tile.PLATFORM);
-  placeCoins(ents, 22, 3, 3);
-  placeCoinArc(ents, 25, 6, 4);
-
-  placeRow(grid, 32, 8, 6, Tile.BRICK);
-  grid[8][34] = Tile.QUESTION;
-  grid[8][36] = Tile.POWERUP_BOX;
-  placeRow(grid, 38, 5, 4, Tile.PLATFORM);
-
-  placePipe(grid, 44, groundRow, 6);
-  placeCoinArc(ents, 50, 6, 3);
-
-  placeRow(grid, 56, 7, 8, Tile.BRICK);
-  grid[7][58] = Tile.QUESTION;
-  grid[7][62] = Tile.QUESTION;
-  placeRow(grid, 60, 4, 5, Tile.PLATFORM);
-  placeCoins(ents, 60, 3, 5);
-
-  for (let i = 0; i < 6; i++) {
-    for (let j = 0; j <= i; j++) grid[groundRow - 1 - j][68 + i] = Tile.STONE;
-  }
-
-  placeCoinArc(ents, 75, 6, 5);
-
-  placeRow(grid, 82, 8, 5, Tile.BRICK);
-  grid[8][84] = Tile.POWERUP_BOX;
-  placeRow(grid, 88, 5, 4, Tile.PLATFORM);
-  placeCoins(ents, 88, 4, 4);
-
-  placePipe(grid, 95, groundRow, 4);
-  placeRow(grid, 100, 7, 6, Tile.BRICK);
-  grid[7][102] = Tile.QUESTION;
-
-  placeCoinArc(ents, 110, 6, 3);
-
-  placeRow(grid, 116, 8, 4, Tile.BRICK);
-  grid[8][118] = Tile.POWERUP_BOX;
-  placeRow(grid, 122, 5, 6, Tile.PLATFORM);
-  placeCoins(ents, 122, 4, 6);
-
-  for (let i = 0; i < 4; i++) {
-    for (let j = 0; j <= i; j++) grid[groundRow - 1 - j][130 + i] = Tile.STONE;
-  }
-
-  placePipe(grid, 138, groundRow, 3);
-  placeCoinArc(ents, 145, 6, 4);
-
-  for (let i = 0; i < 8; i++) {
-    for (let j = 0; j <= i; j++) grid[groundRow - 1 - j][155 + i] = Tile.STONE;
-  }
-
-  const flagX = 168;
-  for (let r = 3; r < groundRow; r++) grid[r][flagX] = Tile.FLAG_POLE;
-  grid[2][flagX] = Tile.FLAG_TOP;
-  for (let cx = 172; cx < 178; cx++) {
-    for (let cy = 5; cy < groundRow; cy++) grid[cy][cx] = Tile.CASTLE_WALL;
-    grid[4][cx] = Tile.CASTLE_TOP;
-  }
-
-  ents.push(spawnEnemy('rat', 8, groundRow - 1));
-  ents.push(spawnEnemy('cat', 18, groundRow - 1));
-  ents.push(spawnEnemy('rat', 30, groundRow - 1));
-  ents.push(spawnEnemy('crow', 35, 5));
-  ents.push(spawnEnemy('possum', 42, groundRow - 1));
-  ents.push(spawnEnemy('rat', 55, groundRow - 1));
-  ents.push(spawnEnemy('cat', 65, groundRow - 1));
-  ents.push(spawnEnemy('crow', 70, 5));
-  ents.push(spawnEnemy('rat', 82, groundRow - 1));
-  ents.push(spawnEnemy('cat', 92, groundRow - 1));
-  ents.push(spawnEnemy('possum', 100, groundRow - 1));
-  ents.push(spawnEnemy('rat', 108, groundRow - 1));
-  ents.push(spawnEnemy('crow', 115, 5));
-  ents.push(spawnEnemy('cat', 128, groundRow - 1));
-  ents.push(spawnEnemy('rat', 140, groundRow - 1));
-  ents.push(spawnEnemy('possum', 150, groundRow - 1));
-
-  return { tiles: grid, entities: ents, spawns: [[3, groundRow - 1]], flagX };
-}
-
-function level2_2(): ReturnType<LevelDef['build']> {
-  const W = 170;
-  const grid = emptyGrid(W, ROWS);
-  const groundRow = ROWS - GROUND_H;
-  const ents: Entity[] = [];
-  const gaps: Array<[number, number]> = [[20, 3], [40, 4], [65, 3], [90, 5], [125, 4]];
-  fillGround(grid, W, ROWS, GROUND_H, gaps);
-  for (const [gs, gw] of gaps) {
-    for (let gx = gs; gx < gs + gw && gx < W; gx++) {
-      for (let dy = 0; dy < GROUND_H; dy++) grid[ROWS - 1 - dy][gx] = Tile.AIR;
-    }
-  }
-
-  // Multiple paths: high road and low road
-  // Low road: ground level with enemies
-  // High road: platforms up top with coins
-
-  // Section 1: intro
-  placeRow(grid, 8, 8, 5, Tile.BRICK);
-  grid[8][10] = Tile.POWERUP_BOX;
-  placeRow(grid, 8, 4, 8, Tile.PLATFORM); // high path
-  placeCoins(ents, 8, 3, 8);
-
-  placeCoinArc(ents, 20, 6, 3);
-
-  // Section 2: diverging paths
-  placeRow(grid, 26, 8, 4, Tile.BRICK);
-  grid[8][27] = Tile.QUESTION;
-  // Upper path
-  placeRow(grid, 26, 4, 10, Tile.PLATFORM);
-  placeCoins(ents, 28, 3, 6);
-  // Lower continues on ground
-
-  placeCoinArc(ents, 40, 6, 4);
-
-  placeRow(grid, 46, 8, 5, Tile.BRICK);
-  grid[8][48] = Tile.POWERUP_BOX;
-  placeRow(grid, 46, 4, 10, Tile.PLATFORM);
-  placeCoins(ents, 48, 3, 6);
-
-  placePipe(grid, 58, groundRow, 4);
-
-  placeCoinArc(ents, 65, 6, 3);
-
-  // Mid section
-  placeRow(grid, 70, 7, 6, Tile.BRICK);
-  grid[7][72] = Tile.QUESTION;
-  grid[7][74] = Tile.POWERUP_BOX;
-  placeRow(grid, 70, 3, 8, Tile.PLATFORM);
-  placeCoins(ents, 72, 2, 4);
-
-  placeRow(grid, 80, 9, 4, Tile.BRICK);
-  placePipe(grid, 86, groundRow, 5);
-
-  placeCoinArc(ents, 90, 5, 5);
-
-  // Later section
-  placeRow(grid, 98, 7, 5, Tile.BRICK);
-  grid[7][100] = Tile.QUESTION;
-  placeRow(grid, 98, 3, 8, Tile.PLATFORM);
-  placeCoins(ents, 100, 2, 4);
-
-  for (let i = 0; i < 5; i++) {
-    for (let j = 0; j <= i; j++) grid[groundRow - 1 - j][108 + i] = Tile.STONE;
-  }
-
-  placeRow(grid, 115, 6, 6, Tile.PLATFORM);
-  placeCoins(ents, 115, 5, 6);
-
-  placeCoinArc(ents, 125, 6, 4);
-
-  for (let i = 0; i < 8; i++) {
-    for (let j = 0; j <= i; j++) grid[groundRow - 1 - j][135 + i] = Tile.STONE;
-  }
-
-  const flagX = 150;
-  for (let r = 3; r < groundRow; r++) grid[r][flagX] = Tile.FLAG_POLE;
-  grid[2][flagX] = Tile.FLAG_TOP;
-  for (let cx = 154; cx < 160; cx++) {
-    for (let cy = 5; cy < groundRow; cy++) grid[cy][cx] = Tile.CASTLE_WALL;
-    grid[4][cx] = Tile.CASTLE_TOP;
-  }
-
-  // Lots of enemies
-  ents.push(spawnEnemy('rat', 14, groundRow - 1));
-  ents.push(spawnEnemy('cat', 25, groundRow - 1));
-  ents.push(spawnEnemy('rat', 35, groundRow - 1));
-  ents.push(spawnEnemy('crow', 38, 3));
-  ents.push(spawnEnemy('possum', 50, groundRow - 1));
-  ents.push(spawnEnemy('rat', 55, groundRow - 1));
-  ents.push(spawnEnemy('cat', 62, groundRow - 1));
-  ents.push(spawnEnemy('crow', 68, 3));
-  ents.push(spawnEnemy('rat', 76, groundRow - 1));
-  ents.push(spawnEnemy('cat', 83, groundRow - 1));
-  ents.push(spawnEnemy('possum', 96, groundRow - 1));
-  ents.push(spawnEnemy('rat', 103, groundRow - 1));
-  ents.push(spawnEnemy('crow', 110, 3));
-  ents.push(spawnEnemy('cat', 118, groundRow - 1));
-  ents.push(spawnEnemy('rat', 130, groundRow - 1));
-  ents.push(spawnEnemy('possum', 140, groundRow - 1));
-
-  return { tiles: grid, entities: ents, spawns: [[3, groundRow - 1]], flagX };
-}
-
-function level2_3_boss(): ReturnType<LevelDef['build']> {
-  const W = 110;
-  const grid = emptyGrid(W, ROWS);
-  const groundRow = ROWS - GROUND_H;
-  const ents: Entity[] = [];
-  fillGround(grid, W, ROWS, GROUND_H, []);
-
-  placeRow(grid, 10, 8, 5, Tile.BRICK);
-  grid[8][12] = Tile.POWERUP_BOX;
-  grid[8][14] = Tile.POWERUP_BOX;
-
-  ents.push(spawnEnemy('rat', 18, groundRow - 1));
-  ents.push(spawnEnemy('cat', 25, groundRow - 1));
-
-  // Boss arena
-  for (let r = 3; r < groundRow; r++) {
-    grid[r][55] = Tile.STONE;
-    grid[r][95] = Tile.STONE;
-  }
-  placeRow(grid, 60, 8, 5, Tile.PLATFORM);
-  placeRow(grid, 70, 6, 6, Tile.PLATFORM);
-  placeRow(grid, 80, 8, 5, Tile.PLATFORM);
-  placeRow(grid, 65, 4, 4, Tile.PLATFORM);
-  placeRow(grid, 78, 4, 4, Tile.PLATFORM);
-  grid[9][62] = Tile.QUESTION;
-  grid[9][75] = Tile.POWERUP_BOX;
-  grid[9][85] = Tile.QUESTION;
-  grid[6][67] = Tile.QUESTION;
-  grid[6][80] = Tile.QUESTION;
-
-  ents.push(spawnEnemy('boss', 75, groundRow - 1));
-  ents.push(spawnEnemy('rat', 65, groundRow - 1));
-  ents.push(spawnEnemy('rat', 85, groundRow - 1));
-
-  const flagX = 100;
-  for (let r = 3; r < groundRow; r++) grid[r][flagX] = Tile.FLAG_POLE;
-  grid[2][flagX] = Tile.FLAG_TOP;
-
-  return { tiles: grid, entities: ents, spawns: [[3, groundRow - 1]], flagX };
-}
-
-function level3_1(): ReturnType<LevelDef['build']> {
-  const W = 200;
-  const grid = emptyGrid(W, ROWS);
-  const groundRow = ROWS - GROUND_H;
-  const ents: Entity[] = [];
-  const gaps: Array<[number, number]> = [[18, 4], [35, 3], [55, 5], [80, 4], [105, 3], [130, 5], [160, 4]];
-  fillGround(grid, W, ROWS, GROUND_H, gaps);
-  for (const [gs, gw] of gaps) {
-    for (let gx = gs; gx < gs + gw && gx < W; gx++) {
-      for (let dy = 0; dy < GROUND_H; dy++) grid[ROWS - 1 - dy][gx] = Tile.AIR;
-    }
-  }
-
-  // Downtown — rooftops, tight gaps, lots of enemies
-  placeRow(grid, 5, 8, 4, Tile.BRICK);
-  grid[8][7] = Tile.POWERUP_BOX;
-
-  placeCoinArc(ents, 18, 6, 4);
-
-  placeRow(grid, 24, 7, 5, Tile.BRICK);
-  grid[7][26] = Tile.QUESTION;
-  placeRow(grid, 24, 3, 6, Tile.PLATFORM);
-  placeCoins(ents, 25, 2, 4);
-
-  placeCoinArc(ents, 35, 6, 3);
-
-  placeRow(grid, 40, 8, 6, Tile.BRICK);
-  grid[8][42] = Tile.POWERUP_BOX;
-  grid[8][44] = Tile.QUESTION;
-  placeRow(grid, 42, 4, 5, Tile.PLATFORM);
-  placeCoins(ents, 42, 3, 5);
-
-  placePipe(grid, 48, groundRow, 5);
-
-  placeCoinArc(ents, 55, 5, 5);
-
-  placeRow(grid, 62, 7, 8, Tile.BRICK);
-  grid[7][64] = Tile.QUESTION;
-  grid[7][68] = Tile.POWERUP_BOX;
-  placeRow(grid, 64, 3, 6, Tile.PLATFORM);
-  placeCoins(ents, 65, 2, 4);
-
-  placePipe(grid, 72, groundRow, 4);
-
-  placeCoinArc(ents, 80, 5, 4);
-
-  placeRow(grid, 86, 8, 5, Tile.BRICK);
-  grid[8][88] = Tile.QUESTION;
-  for (let i = 0; i < 5; i++) {
-    for (let j = 0; j <= i; j++) grid[groundRow - 1 - j][93 + i] = Tile.STONE;
-  }
-
-  placeRow(grid, 100, 5, 4, Tile.PLATFORM);
-  placeCoins(ents, 100, 4, 4);
-
-  placeCoinArc(ents, 105, 6, 3);
-
-  placeRow(grid, 110, 7, 6, Tile.BRICK);
-  grid[7][112] = Tile.POWERUP_BOX;
-  placeRow(grid, 112, 3, 6, Tile.PLATFORM);
-  placeCoins(ents, 113, 2, 4);
-
-  placePipe(grid, 120, groundRow, 3);
-
-  for (let i = 0; i < 6; i++) {
-    for (let j = 0; j <= i; j++) grid[groundRow - 1 - j][125 + i] = Tile.STONE;
-  }
-
-  placeCoinArc(ents, 130, 5, 5);
-
-  placeRow(grid, 138, 7, 8, Tile.BRICK);
-  grid[7][140] = Tile.QUESTION;
-  grid[7][144] = Tile.QUESTION;
-  placeRow(grid, 140, 3, 8, Tile.PLATFORM);
-  placeCoins(ents, 142, 2, 4);
-
-  placePipe(grid, 150, groundRow, 5);
-
-  placeCoinArc(ents, 160, 5, 4);
-
-  for (let i = 0; i < 10; i++) {
-    for (let j = 0; j <= i; j++) grid[groundRow - 1 - j][170 + i] = Tile.STONE;
-  }
-
-  const flagX = 185;
-  for (let r = 3; r < groundRow; r++) grid[r][flagX] = Tile.FLAG_POLE;
-  grid[2][flagX] = Tile.FLAG_TOP;
-  for (let cx = 189; cx < 196; cx++) {
-    for (let cy = 5; cy < groundRow; cy++) grid[cy][cx] = Tile.CASTLE_WALL;
-    grid[4][cx] = Tile.CASTLE_TOP;
-  }
-
-  ents.push(spawnEnemy('rat', 10, groundRow - 1));
-  ents.push(spawnEnemy('cat', 15, groundRow - 1));
-  ents.push(spawnEnemy('crow', 20, 5));
-  ents.push(spawnEnemy('rat', 28, groundRow - 1));
-  ents.push(spawnEnemy('possum', 38, groundRow - 1));
-  ents.push(spawnEnemy('cat', 45, groundRow - 1));
-  ents.push(spawnEnemy('crow', 52, 4));
-  ents.push(spawnEnemy('rat', 60, groundRow - 1));
-  ents.push(spawnEnemy('cat', 65, groundRow - 1));
-  ents.push(spawnEnemy('crow', 75, 4));
-  ents.push(spawnEnemy('rat', 84, groundRow - 1));
-  ents.push(spawnEnemy('possum', 90, groundRow - 1));
-  ents.push(spawnEnemy('cat', 100, groundRow - 1));
-  ents.push(spawnEnemy('crow', 108, 4));
-  ents.push(spawnEnemy('rat', 115, groundRow - 1));
-  ents.push(spawnEnemy('cat', 122, groundRow - 1));
-  ents.push(spawnEnemy('possum', 135, groundRow - 1));
-  ents.push(spawnEnemy('crow', 142, 4));
-  ents.push(spawnEnemy('rat', 148, groundRow - 1));
-  ents.push(spawnEnemy('cat', 155, groundRow - 1));
-  ents.push(spawnEnemy('possum', 165, groundRow - 1));
-
-  return { tiles: grid, entities: ents, spawns: [[3, groundRow - 1]], flagX };
-}
-
-function level3_2_boss(): ReturnType<LevelDef['build']> {
-  const W = 120;
-  const grid = emptyGrid(W, ROWS);
-  const groundRow = ROWS - GROUND_H;
-  const ents: Entity[] = [];
-  fillGround(grid, W, ROWS, GROUND_H, []);
-
-  placeRow(grid, 8, 8, 6, Tile.BRICK);
-  grid[8][10] = Tile.POWERUP_BOX;
-  grid[8][12] = Tile.POWERUP_BOX;
-
-  placeRow(grid, 18, 5, 4, Tile.PLATFORM);
-  placeCoins(ents, 18, 4, 4);
-
-  ents.push(spawnEnemy('rat', 15, groundRow - 1));
-  ents.push(spawnEnemy('cat', 22, groundRow - 1));
-  ents.push(spawnEnemy('crow', 30, 5));
-
-  // Final boss arena — big, multi-level
-  for (let r = 2; r < groundRow; r++) {
-    grid[r][55] = Tile.STONE;
-    grid[r][100] = Tile.STONE;
-  }
-  placeRow(grid, 60, 9, 6, Tile.PLATFORM);
-  placeRow(grid, 70, 7, 6, Tile.PLATFORM);
-  placeRow(grid, 80, 9, 6, Tile.PLATFORM);
-  placeRow(grid, 62, 5, 5, Tile.PLATFORM);
-  placeRow(grid, 75, 4, 6, Tile.PLATFORM);
-  placeRow(grid, 88, 5, 5, Tile.PLATFORM);
-  grid[10][65] = Tile.QUESTION;
-  grid[10][78] = Tile.POWERUP_BOX;
-  grid[10][85] = Tile.QUESTION;
-  grid[7][64] = Tile.QUESTION;
-  grid[7][90] = Tile.QUESTION;
-  grid[4][77] = Tile.POWERUP_BOX;
-
-  ents.push(spawnEnemy('boss', 77, groundRow - 1));
-  ents.push(spawnEnemy('cat', 62, groundRow - 1));
-  ents.push(spawnEnemy('cat', 88, groundRow - 1));
-  ents.push(spawnEnemy('crow', 70, 4));
-
-  const flagX = 108;
-  for (let r = 3; r < groundRow; r++) grid[r][flagX] = Tile.FLAG_POLE;
-  grid[2][flagX] = Tile.FLAG_TOP;
-
-  return { tiles: grid, entities: ents, spawns: [[3, groundRow - 1]], flagX };
-}
-
-export const WORLDS: Array<{ name: string; levels: LevelDef[] }> = [
-  {
-    name: 'Suburban Streets',
-    levels: [
-      { name: '1-1  Backyard Breakout', world: 1, level: 1, bg: 'suburb', width: 180, build: level1_1 },
-      { name: '1-2  Alley Run', world: 1, level: 2, bg: 'suburb', width: 160, build: level1_2 },
-      { name: '1-3  Trash King', world: 1, level: 3, bg: 'suburb', width: 100, build: level1_3_boss, bossLevel: true },
-    ],
-  },
-  {
-    name: 'The Junkyard',
-    levels: [
-      { name: '2-1  Scrap Heap', world: 2, level: 1, bg: 'junkyard', width: 180, build: level2_1 },
-      { name: '2-2  Split Path', world: 2, level: 2, bg: 'junkyard', width: 170, build: level2_2 },
-      { name: '2-3  Junk Boss', world: 2, level: 3, bg: 'junkyard', width: 110, build: level2_3_boss, bossLevel: true },
-    ],
-  },
-  {
-    name: 'Downtown',
-    levels: [
-      { name: '3-1  Rooftop Chase', world: 3, level: 1, bg: 'downtown', width: 200, build: level3_1 },
-      { name: '3-2  The Catcher', world: 3, level: 2, bg: 'downtown', width: 120, build: level3_2_boss, bossLevel: true },
-    ],
-  },
+const WORLD_DEFS: WorldDef[] = [
+  { name: 'Suburban Streets', bg: 'suburb',
+    enemies: ['rat', 'cat', 'possum'], boss: 'boss_trash', friction: 1, waterWorld: false,
+    levelNames: ['Backyard Breakout','Garden Path','Sidewalk Sprint','Roof Runner','Park Dash','Alley Run','Suburb Scramble',"Trash King's Den"] },
+  { name: 'The Junkyard', bg: 'junkyard',
+    enemies: ['rat', 'crow', 'turtle'], boss: 'boss_scrap', friction: 1, waterWorld: false,
+    levelNames: ['Scrap Alley','Rusty Rails','Metal Mountain','Wreck Row','Crusher Lane','Gear Grind','Junk Jungle',"Golem's Lair"] },
+  { name: 'Scorching Desert', bg: 'desert',
+    enemies: ['scorpion', 'snake', 'crow'], boss: 'boss_pharaoh', friction: 1, waterWorld: false,
+    levelNames: ['Dune Dash','Oasis Run','Sandstorm','Cactus Canyon','Pyramid Path','Mirage Mile','Scorpion Sands',"Pharaoh's Tomb"] },
+  { name: 'Frozen Tundra', bg: 'frozen',
+    enemies: ['yeti', 'bat', 'crow'], boss: 'boss_bear', friction: 0.3, waterWorld: false,
+    levelNames: ['Ice Bridge','Snowdrift Sprint','Crystal Cave','Blizzard Bluff','Glacier Gap','Frostbite Falls','Polar Pass',"Bear's Den"] },
+  { name: 'Deep Jungle', bg: 'jungle',
+    enemies: ['monkey', 'snake', 'bat'], boss: 'boss_ape', friction: 1, waterWorld: false,
+    levelNames: ['Vine Valley','Canopy Climb','River Run','Temple Trail','Monkey March','Swamp Stomp','Jungle Heart',"Ape's Throne"] },
+  { name: 'Sunken Reef', bg: 'ocean',
+    enemies: ['fish', 'crab', 'bat'], boss: 'boss_kraken', friction: 1, waterWorld: true,
+    levelNames: ['Coral Coast','Tide Pool','Kelp Forest','Current Cave','Trench Trek','Pearl Path','Deep Dive',"Kraken's Lair"] },
+  { name: 'Sky Kingdom', bg: 'sky',
+    enemies: ['eagle', 'crow', 'bat'], boss: 'boss_storm', friction: 1, waterWorld: false,
+    levelNames: ['Cloud Walk','Breeze Bridge','Sun Platform','Wind Tunnel','Star Stairs','Rainbow Run','Sky Peak','Storm Throne'] },
 ];
 
-export const ALL_LEVELS: LevelDef[] = WORLDS.flatMap((w) => w.levels);
+// ── seeded rng ──────────────────────────────────────────────────
+function seededRng(seed: number): () => number {
+  let s = seed | 0;
+  return () => { s = (s * 1664525 + 1013904223) | 0; return (s >>> 0) / 4294967296; };
+}
+
+// ── level generation helpers ────────────────────────────────────
+function emptyGrid(cols: number, rows: number): Tile[][] {
+  return Array.from({ length: rows }, () => new Array<Tile>(cols).fill(Tile.AIR));
+}
+function fillGround(grid: Tile[][], cols: number, rows: number, groundH: number, gaps: Array<[number, number]>, iceWorld: boolean) {
+  const gr = rows - groundH;
+  for (let x = 0; x < cols; x++) {
+    let inGap = false;
+    for (const [gx, gw] of gaps) if (x >= gx && x < gx + gw) { inGap = true; break; }
+    if (inGap) continue;
+    grid[gr][x] = iceWorld ? Tile.ICE : Tile.GRASS;
+    for (let y = gr + 1; y < rows; y++) grid[y][x] = Tile.GROUND;
+  }
+}
+function placeRow(grid: Tile[][], x: number, y: number, len: number, tile: Tile) {
+  for (let i = 0; i < len; i++) {
+    if (x + i >= 0 && x + i < grid[0].length && y >= 0 && y < grid.length) grid[y][x + i] = tile;
+  }
+}
+function placePipe(grid: Tile[][], x: number, groundRow: number, h: number) {
+  for (let dy = 0; dy < h; dy++) {
+    const r = groundRow - 1 - dy;
+    if (r < 0) break;
+    if (dy === h - 1) {
+      if (x < grid[0].length) grid[r][x] = Tile.PIPE_TL;
+      if (x + 1 < grid[0].length) grid[r][x + 1] = Tile.PIPE_TR;
+    } else {
+      if (x < grid[0].length) grid[r][x] = Tile.PIPE_L;
+      if (x + 1 < grid[0].length) grid[r][x + 1] = Tile.PIPE_R;
+    }
+  }
+}
+
+// ── procedural level generator ──────────────────────────────────
+function generateLevel(worldIdx: number, levelIdx: number): BuildResult {
+  const wd = WORLD_DEFS[worldIdx];
+  const seed = worldIdx * 10000 + levelIdx * 137 + 42;
+  const rand = seededRng(seed);
+  const diff = worldIdx * 0.5 + levelIdx * 0.4;
+  const isBoss = levelIdx === 7;
+
+  const W = isBoss ? 110 : 160 + Math.floor(rand() * 50);
+  const grid = emptyGrid(W, LEVEL_ROWS);
+  const ents: Entity[] = [];
+  const groundRow = LEVEL_ROWS - GROUND_H;
+
+  // generate gaps
+  const gaps: Array<[number, number]> = [];
+  if (!isBoss) {
+    let gx = 14 + Math.floor(rand() * 8);
+    while (gx < W - 25) {
+      const gw = 2 + Math.floor(rand() * Math.min(4, 2 + diff * 0.5));
+      gaps.push([gx, gw]);
+      gx += gw + 8 + Math.floor(rand() * 10);
+    }
+  }
+
+  fillGround(grid, W, LEVEL_ROWS, GROUND_H, gaps, wd.friction < 0.5);
+
+  if (wd.waterWorld) {
+    for (const [gx, gw] of gaps) {
+      for (let x = gx; x < gx + gw; x++) {
+        for (let y = groundRow; y < LEVEL_ROWS; y++) {
+          if (x >= 0 && x < W) grid[y][x] = Tile.WATER;
+        }
+      }
+    }
+  }
+
+  // coin arcs over gaps
+  for (const [gx, gw] of gaps) {
+    const arcH = 3 + Math.floor(rand() * 2);
+    for (let i = 0; i < gw; i++) {
+      const coinY = groundRow - arcH - Math.floor(Math.sin(Math.PI * i / Math.max(gw - 1, 1)) * 2);
+      ents.push(spawnCoin(gx + i, coinY));
+    }
+  }
+
+  // ── place sections ──
+  let cursor = 10;
+  let prevSection = '';
+  while (cursor < W - (isBoss ? 55 : 25)) {
+    const roll = rand();
+    let section: string;
+    if (roll < 0.18 && prevSection !== 'gauntlet') section = 'gauntlet';
+    else if (roll < 0.35) section = 'bricks';
+    else if (roll < 0.50) section = 'platforms';
+    else if (roll < 0.62) section = 'pipe';
+    else if (roll < 0.74) section = 'staircase';
+    else if (roll < 0.82) section = 'powerup';
+    else section = 'flat';
+
+    let used = 0;
+    switch (section) {
+      case 'bricks': {
+        const len = 3 + Math.floor(rand() * 4);
+        const h = 4 + Math.floor(rand() * 3);
+        const r = groundRow - h;
+        if (r > 0) {
+          placeRow(grid, cursor, r, len, Tile.BRICK);
+          for (let i = 0; i < len; i++) {
+            if (rand() < 0.3) grid[r][cursor + i] = rand() < 0.35 ? Tile.POWERUP_BOX : Tile.QUESTION;
+          }
+        }
+        used = len + 2;
+        break;
+      }
+      case 'platforms': {
+        const count = 2 + Math.floor(rand() * 2);
+        let px = cursor;
+        for (let i = 0; i < count; i++) {
+          const h = 3 + Math.floor(rand() * 4);
+          const len = 3 + Math.floor(rand() * 3);
+          const tile = wd.bg === 'sky' ? Tile.CLOUD : Tile.PLATFORM;
+          const r = groundRow - h;
+          if (r > 0) placeRow(grid, px, r, len, tile);
+          for (let ci = 0; ci < len; ci++) ents.push(spawnCoin(px + ci, r - 1));
+          px += len + 2 + Math.floor(rand() * 2);
+        }
+        used = px - cursor;
+        break;
+      }
+      case 'pipe': {
+        const h = 2 + Math.floor(rand() * 3);
+        if (cursor + 2 < W) placePipe(grid, cursor, groundRow, h);
+        if (rand() < 0.4 + diff * 0.05) {
+          const ek = wd.enemies[Math.floor(rand() * wd.enemies.length)];
+          ents.push(spawnEnemy(ek, cursor + 3, groundRow - 1));
+        }
+        used = 5;
+        break;
+      }
+      case 'staircase': {
+        const steps = 3 + Math.floor(rand() * 4);
+        const up = rand() < 0.5;
+        for (let i = 0; i < steps; i++) {
+          const col = up ? i : steps - 1 - i;
+          for (let j = 0; j <= col; j++) {
+            const r = groundRow - 1 - j;
+            const c = cursor + i;
+            if (r >= 0 && c < W) grid[r][c] = Tile.STONE;
+          }
+        }
+        used = steps + 2;
+        break;
+      }
+      case 'gauntlet': {
+        const count = 2 + Math.floor(rand() * (1 + diff * 0.4));
+        for (let i = 0; i < count; i++) {
+          const ek = wd.enemies[Math.floor(rand() * wd.enemies.length)];
+          ents.push(spawnEnemy(ek, cursor + i * 4, groundRow - 1));
+        }
+        used = count * 4 + 2;
+        break;
+      }
+      case 'powerup': {
+        const len = 3 + Math.floor(rand() * 3);
+        const r = groundRow - 5;
+        if (r > 0) {
+          for (let i = 0; i < len; i++) {
+            if (cursor + i < W) grid[r][cursor + i] = i === Math.floor(len / 2) ? Tile.POWERUP_BOX : Tile.QUESTION;
+          }
+        }
+        used = len + 2;
+        break;
+      }
+      default: {
+        used = 5 + Math.floor(rand() * 5);
+        if (rand() < 0.5) {
+          const ek = wd.enemies[Math.floor(rand() * wd.enemies.length)];
+          ents.push(spawnEnemy(ek, cursor + Math.floor(used / 2), groundRow - 1));
+        } else {
+          for (let i = 0; i < 3; i++) ents.push(spawnCoin(cursor + 1 + i, groundRow - 2));
+        }
+      }
+    }
+    prevSection = section;
+    cursor += Math.max(used, 4);
+  }
+
+  // boss arena
+  if (isBoss) {
+    const ax = W - 55;
+    for (let r = 2; r < groundRow; r++) {
+      if (ax >= 0 && ax < W) grid[r][ax] = Tile.STONE;
+      if (ax + 42 < W) grid[r][ax + 42] = Tile.STONE;
+    }
+    placeRow(grid, ax + 5, 8, 5, Tile.PLATFORM);
+    placeRow(grid, ax + 18, 6, 6, Tile.PLATFORM);
+    placeRow(grid, ax + 32, 8, 5, Tile.PLATFORM);
+    if (ax + 12 < W) grid[9][ax + 12] = Tile.POWERUP_BOX;
+    if (ax + 28 < W) grid[9][ax + 28] = Tile.POWERUP_BOX;
+    ents.push(spawnEnemy(wd.boss, ax + 22, groundRow - 1));
+    ents.push(spawnEnemy(wd.enemies[0], ax + 8, groundRow - 1));
+    ents.push(spawnEnemy(wd.enemies[0], ax + 34, groundRow - 1));
+  }
+
+  // scatter extra enemies
+  const extra = Math.floor(2 + diff * 1.2);
+  for (let i = 0; i < extra; i++) {
+    const ex = 15 + Math.floor(rand() * (W - 40));
+    if (ex < W && grid[groundRow][ex] !== Tile.AIR && grid[groundRow][ex] !== Tile.WATER) {
+      const ek = wd.enemies[Math.floor(rand() * wd.enemies.length)];
+      let dup = false;
+      for (const ent of ents) if (Math.abs(ent.x - ex * T) < T * 3) { dup = true; break; }
+      if (!dup) ents.push(spawnEnemy(ek, ex, groundRow - 1));
+    }
+  }
+
+  // flag and castle
+  const flagX = W - 12;
+  for (let r = 3; r < groundRow; r++) grid[r][flagX] = Tile.FLAG_POLE;
+  grid[2][flagX] = Tile.FLAG_TOP;
+  for (let cx = flagX + 3; cx < Math.min(flagX + 8, W); cx++) {
+    for (let cy = 5; cy < groundRow; cy++) grid[cy][cx] = Tile.CASTLE_WALL;
+    grid[4][cx] = Tile.CASTLE_TOP;
+  }
+
+  return { tiles: grid, entities: ents, spawns: [[3, groundRow - 1]], flagX };
+}
+
+// ── build WORLDS / ALL_LEVELS ───────────────────────────────────
+export const WORLDS: Array<{ name: string; levels: LevelDef[] }> =
+  WORLD_DEFS.map((wd, wi) => ({
+    name: wd.name,
+    levels: Array.from({ length: 8 }, (_, li) => ({
+      name: `${wi + 1}-${li + 1}  ${wd.levelNames[li]}`,
+      world: wi + 1,
+      level: li + 1,
+      bg: wd.bg,
+      build: () => generateLevel(wi, li),
+      bossLevel: li === 7,
+    })),
+  }));
+
+export const ALL_LEVELS: LevelDef[] = WORLDS.flatMap(w => w.levels);
 
 export function buildLevel(def: LevelDef): Level {
-  const data = def.build();
-  return { def, tiles: data.tiles, rows: data.tiles.length, cols: data.tiles[0].length };
-}
-
-// ── Collision helpers ───────────────────────────────────────────────────────
-const EPS = 0.001;
-
-export interface AABB {
-  x: number; y: number; w: number; h: number;
-}
-
-export function playerAABB(p: Player): AABB {
-  const h = powerHeight(p.power);
-  return { x: p.x - PW / 2, y: p.y - h, w: PW, h: p.ducking && p.power !== 'small' ? PH_SMALL : h };
-}
-
-function overlaps(a: AABB, b: AABB): boolean {
-  return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
-}
-
-function tileAABB(col: number, row: number): AABB {
-  return { x: col * T, y: row * T, w: T, h: T };
-}
-
-/** Check if a point is inside a solid tile */
-function pointSolid(level: Level, px: number, py: number): boolean {
-  const col = Math.floor(px / T);
-  const row = Math.floor(py / T);
-  return isSolid(tileAt(level, col, row));
-}
-
-/** Resolve horizontal collisions — push player out of walls. Returns tiles hit. */
-function resolveX(p: Player, level: Level): void {
-  const h = p.ducking && p.power !== 'small' ? PH_SMALL : powerHeight(p.power);
-  const left = p.x - PW / 2;
-  const right = p.x + PW / 2;
-  const top = p.y - h;
-  const bot = p.y - EPS;
-
-  const colL = Math.floor(left / T);
-  const colR = Math.floor((right - EPS) / T);
-  const rowT = Math.floor(top / T);
-  const rowB = Math.floor(bot / T);
-
-  for (let r = rowT; r <= rowB; r++) {
-    // Moving right: check right edge
-    if (p.vx > 0 && isSolid(tileAt(level, colR, r))) {
-      p.x = colR * T - PW / 2;
-      p.vx = 0;
-      break;
-    }
-    // Moving left: check left edge
-    if (p.vx < 0 && isSolid(tileAt(level, colL, r))) {
-      p.x = (colL + 1) * T + PW / 2;
-      p.vx = 0;
-      break;
-    }
-  }
-}
-
-/** Resolve vertical collisions — land on floors, bonk ceilings. Returns hit tiles. */
-interface VertHit { col: number; row: number; tile: Tile; side: 'top' | 'bottom' }
-function resolveY(p: Player, level: Level): VertHit[] {
-  const h = p.ducking && p.power !== 'small' ? PH_SMALL : powerHeight(p.power);
-  const left = p.x - PW / 2 + EPS;
-  const right = p.x + PW / 2 - EPS;
-  const top = p.y - h;
-  const bot = p.y;
-  const hits: VertHit[] = [];
-
-  const colL = Math.floor(left / T);
-  const colR = Math.floor((right - EPS) / T);
-
-  if (p.vy > 0) {
-    // Falling: check feet
-    const rowFeet = Math.floor(bot / T);
-    for (let c = colL; c <= colR; c++) {
-      const t = tileAt(level, c, rowFeet);
-      if (isSolid(t)) {
-        p.y = rowFeet * T;
-        p.vy = 0;
-        p.grounded = true;
-        hits.push({ col: c, row: rowFeet, tile: t, side: 'top' });
-      } else if (isPlatform(t) && p.y - p.vy * (1 / 60) <= rowFeet * T + EPS) {
-        // One-way platform: only land if was above it last frame
-        p.y = rowFeet * T;
-        p.vy = 0;
-        p.grounded = true;
-      }
-    }
-  } else if (p.vy < 0) {
-    // Rising: check head
-    const rowHead = Math.floor(top / T);
-    for (let c = colL; c <= colR; c++) {
-      const t = tileAt(level, c, rowHead);
-      if (isSolid(t)) {
-        p.y = (rowHead + 1) * T + h;
-        p.vy = 0;
-        hits.push({ col: c, row: rowHead, tile: t, side: 'bottom' });
-      }
-    }
-  }
-  return hits;
-}
-
-// ── Main physics step ───────────────────────────────────────────────────────
-export interface Input {
-  left: boolean;
-  right: boolean;
-  jump: boolean;
-  run: boolean;
-  down: boolean;
-}
-
-export interface StepResult {
-  headHits: VertHit[];
-  died: boolean;
-  scored: Array<{ playerId: number; points: number; x: number; y: number }>;
-  coinCollected: boolean;
-  powerupCollected: ItemKind | null;
-  enemyStomped: boolean;
-  bossDefeated: boolean;
-  reachedFlag: boolean;
-}
-
-export function stepPlayer(p: Player, input: Input, level: Level, dt: number): StepResult {
-  const result: StepResult = {
-    headHits: [], died: false, scored: [], coinCollected: false,
-    powerupCollected: null, enemyStomped: false, bossDefeated: false,
-    reachedFlag: false,
+  const b = def.build();
+  return {
+    tiles: b.tiles, rows: LEVEL_ROWS, cols: b.tiles[0].length,
+    entities: b.entities, spawns: b.spawns, flagX: b.flagX,
+    def, cloudTimers: new Map(),
   };
-
-  if (p.dead || p.finished) return result;
-
-  // Invincibility timer
-  if (p.invincible > 0) p.invincible = Math.max(0, p.invincible - dt);
-
-  // Shoot cooldown
-  if (p.shootCooldown > 0) p.shootCooldown -= dt;
-
-  // Ducking
-  p.ducking = input.down && p.grounded && p.power !== 'small';
-
-  // Horizontal movement
-  const maxV = input.run ? RUN_MAX : WALK_MAX;
-  const accel = p.grounded ? GROUND_ACCEL : AIR_ACCEL;
-
-  if (input.left && !p.ducking) {
-    if (p.vx > 0 && p.grounded) {
-      // Skidding
-      p.vx -= SKID_DECEL * dt;
-      p.skidding = true;
-    } else {
-      p.vx -= accel * dt;
-      p.skidding = false;
-    }
-    p.facing = -1;
-  } else if (input.right && !p.ducking) {
-    if (p.vx < 0 && p.grounded) {
-      p.vx += SKID_DECEL * dt;
-      p.skidding = true;
-    } else {
-      p.vx += accel * dt;
-      p.skidding = false;
-    }
-    p.facing = 1;
-  } else {
-    p.skidding = false;
-    if (p.grounded) {
-      // Decelerate
-      if (p.vx > 0) p.vx = Math.max(0, p.vx - GROUND_DECEL * dt);
-      else if (p.vx < 0) p.vx = Math.min(0, p.vx + GROUND_DECEL * dt);
-    }
-  }
-
-  // Clamp speed
-  p.vx = Math.max(-maxV, Math.min(maxV, p.vx));
-
-  // Jump
-  if (input.jump && p.grounded && !p.jumpHeld) {
-    p.vy = -JUMP_V0;
-    p.grounded = false;
-    p.jumpHeld = true;
-  }
-  if (!input.jump) {
-    p.jumpHeld = false;
-    // Variable jump: cut velocity when releasing
-    if (p.vy < -JUMP_CUT) p.vy = -JUMP_CUT;
-  }
-
-  // Gravity
-  if (!p.grounded) {
-    p.vy += GRAVITY * dt;
-    if (p.vy > FALL_MAX) p.vy = FALL_MAX;
-  }
-
-  // Tail float
-  if (p.power === 'tail' && !p.grounded && p.vy > 0 && input.jump) {
-    p.vy = Math.min(p.vy, 2.5); // slow float
-  }
-
-  // Move X
-  p.grounded = false;
-  p.x += p.vx * T * dt;
-  resolveX(p, level);
-
-  // Move Y
-  p.y += p.vy * T * dt;
-  const hits = resolveY(p, level);
-  result.headHits = hits.filter((h) => h.side === 'bottom');
-
-  // Check standing on ground (re-check if not set by resolveY)
-  if (!p.grounded) {
-    const left = p.x - PW / 2 + EPS;
-    const right = p.x + PW / 2 - EPS;
-    const feet = p.y + EPS;
-    const colL = Math.floor(left / T);
-    const colR = Math.floor((right - EPS) / T);
-    const rowFeet = Math.floor(feet / T);
-    for (let c = colL; c <= colR; c++) {
-      const t = tileAt(level, c, rowFeet);
-      if (isSolid(t) || isPlatform(t)) {
-        if (Math.abs(p.y - rowFeet * T) < 2) {
-          p.grounded = true;
-          p.y = rowFeet * T;
-          break;
-        }
-      }
-    }
-  }
-
-  // Clamp to level bounds
-  if (p.x < PW / 2) { p.x = PW / 2; p.vx = Math.max(0, p.vx); }
-  if (p.x > level.cols * T - PW / 2) { p.x = level.cols * T - PW / 2; p.vx = Math.min(0, p.vx); }
-
-  // Fell off bottom
-  if (p.y > level.rows * T + T * 2) {
-    result.died = true;
-  }
-
-  // Animation
-  p.animTimer += dt;
-  if (p.grounded) {
-    if (Math.abs(p.vx) > 0.5) {
-      if (p.animTimer > 0.08) { p.animFrame = (p.animFrame + 1) % 4; p.animTimer = 0; }
-    } else {
-      p.animFrame = 0;
-    }
-  }
-
-  // Check flag
-  const flagCol = Math.floor(p.x / T);
-  const flagRow = Math.floor((p.y - powerHeight(p.power) / 2) / T);
-  if (tileAt(level, flagCol, flagRow) === Tile.FLAG_POLE || tileAt(level, flagCol, flagRow) === Tile.FLAG_TOP) {
-    result.reachedFlag = true;
-  }
-
-  return result;
 }
 
-// ── Entity step ─────────────────────────────────────────────────────────────
+// ── multiplayer ─────────────────────────────────────────────────
+export const PLAYER_COLORS = ['#44cc44', '#cc4444', '#4488dd', '#ddaa22'];
+export const PLAYER_NAMES = ['Bandit', 'Rascal', 'Patches', 'Stripe'];
+
+// ── collision helpers ───────────────────────────────────────────
+export function tileAt(level: Level, tx: number, ty: number): Tile {
+  if (tx < 0 || tx >= level.cols || ty < 0 || ty >= level.rows) return Tile.AIR;
+  return level.tiles[ty][tx];
+}
+function tileAtPx(level: Level, px: number, py: number): Tile {
+  return tileAt(level, Math.floor(px / T), Math.floor(py / T));
+}
+
+function resolveX(p: { x: number; y: number; w: number; h: number; vx: number }, level: Level, dt: number): void {
+  p.x += p.vx * dt;
+  const left = Math.floor(p.x / T);
+  const right = Math.floor((p.x + p.w - 1) / T);
+  const top = Math.floor(p.y / T);
+  const bot = Math.floor((p.y + p.h - 1) / T);
+  for (let ty = top; ty <= bot; ty++) {
+    if (isSolid(tileAt(level, left, ty)) && p.vx < 0) { p.x = (left + 1) * T; p.vx = 0; }
+    if (isSolid(tileAt(level, right, ty)) && p.vx > 0) { p.x = right * T - p.w; p.vx = 0; }
+  }
+  if (p.x < 0) { p.x = 0; p.vx = 0; }
+  if (p.x + p.w > level.cols * T) { p.x = level.cols * T - p.w; p.vx = 0; }
+}
+function resolveY(p: { x: number; y: number; w: number; h: number; vy: number }, level: Level, dt: number): boolean {
+  p.y += p.vy * dt;
+  const left = Math.floor(p.x / T);
+  const right = Math.floor((p.x + p.w - 1) / T);
+  const top = Math.floor(p.y / T);
+  const bot = Math.floor((p.y + p.h - 1) / T);
+  let landed = false;
+  for (let tx = left; tx <= right; tx++) {
+    if (isSolid(tileAt(level, tx, top)) && p.vy < 0) { p.y = (top + 1) * T; p.vy = 0; }
+    if (isSolid(tileAt(level, tx, bot)) && p.vy > 0) { p.y = bot * T - p.h; p.vy = 0; landed = true; }
+    const pt = tileAt(level, tx, bot);
+    if (isPlatform(pt) && p.vy > 0) {
+      const platTop = bot * T;
+      if (p.y + p.h - p.vy * dt <= platTop + 2) { p.y = platTop - p.h; p.vy = 0; landed = true; }
+    }
+  }
+  return landed;
+}
+
+// ── step player ─────────────────────────────────────────────────
+export function stepPlayer(p: Player, input: Input, level: Level, dt: number): { hitBlocks: Array<[number, number]>; reachedFlag: boolean } {
+  if (p.dead) return { hitBlocks: [], reachedFlag: false };
+
+  const hitBlocks: Array<[number, number]> = [];
+  p.frame += dt;
+  if (p.invTimer > 0) p.invTimer -= dt;
+  if (p.hurtTimer > 0) p.hurtTimer -= dt;
+  if (p.starTimer > 0) p.starTimer -= dt;
+
+  // detect surface type
+  const footTx = Math.floor((p.x + p.w / 2) / T);
+  const footTy = Math.floor((p.y + p.h + 1) / T);
+  const footTile = tileAt(level, footTx, footTy);
+  p.onIce = footTile === Tile.ICE;
+  p.inWater = tileAtPx(level, p.x + p.w / 2, p.y + p.h / 2) === Tile.WATER;
+
+  const frictionMul = p.onIce ? 0.3 : 1;
+  const gravMul = p.inWater ? 0.35 : 1;
+  const maxFall = p.inWater ? 4 * T : FALL_MAX * T;
+
+  // ducking
+  const ph = powerHeight(p.power);
+  if (input.down && p.onGround && p.power !== 'small') {
+    p.ducking = true; p.h = PH_SMALL;
+  } else if (p.ducking) {
+    p.ducking = false; p.h = ph; p.y -= (ph - PH_SMALL);
+  } else {
+    p.h = ph;
+  }
+
+  // horizontal
+  const maxV = (input.run ? RUN_MAX : WALK_MAX) * T;
+  if (input.left || input.right) {
+    const dir = input.right ? 1 : -1;
+    p.facing = dir > 0 ? 'right' : 'left';
+    const accel = (p.onGround ? GROUND_ACCEL : AIR_ACCEL) * T * frictionMul;
+    if (Math.sign(p.vx) === -dir && p.onGround) {
+      p.vx += dir * SKID_DECEL * T * dt * frictionMul;
+    } else {
+      p.vx += dir * accel * dt;
+    }
+    if (Math.abs(p.vx) > maxV) p.vx = Math.sign(p.vx) * maxV;
+  } else if (p.onGround) {
+    const decel = GROUND_DECEL * T * frictionMul * dt;
+    if (Math.abs(p.vx) < decel) p.vx = 0;
+    else p.vx -= Math.sign(p.vx) * decel;
+  }
+
+  // swimming
+  if (p.inWater && input.jump) p.vy = -5 * T;
+
+  // jump (with speed-dependent boost)
+  if (input.jump && p.onGround && !p.inWater) {
+    const speedRatio = Math.abs(p.vx) / (RUN_MAX * T);
+    const jumpBoost = 1 + speedRatio * SPEED_JUMP_BONUS;
+    p.vy = -JUMP_V0 * T * jumpBoost;
+    p.onGround = false;
+  }
+  if (!input.jump && p.vy < -JUMP_CUT * T && !p.inWater) p.vy = -JUMP_CUT * T;
+
+  // tail float
+  p.tailFloating = false;
+  if (p.power === 'tail' && !p.onGround && p.vy > 0 && input.jump) {
+    p.vy = TAIL_FLOAT_VY * T;
+    p.tailFloating = true;
+  }
+
+  // gravity
+  p.vy += GRAVITY * T * gravMul * dt;
+  if (p.vy > maxFall) p.vy = maxFall;
+
+  resolveX(p, level, dt);
+  const landed = resolveY(p, level, dt);
+  p.onGround = landed;
+
+  // cloud break timer
+  if (p.onGround && level.cloudTimers) {
+    const ftx = Math.floor((p.x + p.w / 2) / T);
+    const fty = Math.floor((p.y + p.h) / T);
+    if (tileAt(level, ftx, fty) === Tile.CLOUD) {
+      const key = `${ftx},${fty}`;
+      const ct = (level.cloudTimers.get(key) ?? 0) + dt;
+      level.cloudTimers.set(key, ct);
+      if (ct > 1.5) { level.tiles[fty][ftx] = Tile.AIR; level.cloudTimers.delete(key); }
+    }
+  }
+
+  // head bump → hit block
+  const headTy = Math.floor(p.y / T);
+  const headLx = Math.floor(p.x / T);
+  const headRx = Math.floor((p.x + p.w - 1) / T);
+  for (let tx = headLx; tx <= headRx; tx++) {
+    const ht = tileAt(level, tx, headTy);
+    if (ht === Tile.QUESTION || ht === Tile.POWERUP_BOX || ht === Tile.BRICK) {
+      const prevVy = p.vy + GRAVITY * T * gravMul * dt;
+      if (prevVy < -1) hitBlocks.push([tx, headTy]);
+    }
+  }
+
+  if (p.y > level.rows * T + T * 4) { p.dead = true; p.lives--; }
+
+  const ptx = Math.floor((p.x + p.w / 2) / T);
+  return { hitBlocks, reachedFlag: ptx >= level.flagX };
+}
+
+// ── step entity (AI) ────────────────────────────────────────────
 export function stepEntity(e: Entity, level: Level, players: Player[], dt: number): void {
   if (!e.alive) return;
+  e.timer += dt;
+  e.frame += dt;
 
-  // Timers
-  if (e.timer > 0 && e.kind !== 'coin_pickup') {
-    e.timer -= dt;
-    if (e.timer <= 0 && (e.kind === 'brick_particle' || e.kind === 'score_popup')) {
-      e.alive = false;
-      return;
-    }
-  }
-  if (e.kind === 'coin_pickup' && e.timer > 0) {
-    e.timer -= dt;
-    if (e.timer <= 0 && e.subKind === 'coin') { e.alive = false; return; }
-  }
+  if (e.kind === 'popup') { e.y += e.vy * dt; e.timer -= dt * 2; if (e.timer <= 0) e.alive = false; return; }
+  if (e.kind === 'laser') { e.x += e.vx * dt; e.timer -= dt * 2; if (e.timer <= 0 || e.x < 0 || e.x > level.cols * T) e.alive = false; return; }
+  if (e.kind === 'coin') return;
+  if (e.kind === 'item') { e.vy += GRAVITY * T * dt; resolveX(e, level, dt); resolveY(e, level, dt); if (e.y > level.rows * T) e.alive = false; return; }
 
-  // Animation
-  e.frame += dt * 4;
+  const sk = e.subKind as EnemyKind;
+  const nearP = players.reduce<Player | null>((best, p) => {
+    if (p.dead) return best;
+    const d = Math.abs(p.x - e.x);
+    return (!best || d < Math.abs(best.x - e.x)) ? p : best;
+  }, null);
+  const distP = nearP ? Math.abs(nearP.x - e.x) / T : 999;
+  const pDirX = nearP ? Math.sign(nearP.x - e.x) : 0;
 
-  // Gravity for enemies, items, particles
-  if (e.kind === 'enemy' || e.kind === 'item' || e.kind === 'brick_particle') {
-    if (e.subKind !== 'crow') {
-      e.vy += GRAVITY * dt;
-      if (e.vy > FALL_MAX) e.vy = FALL_MAX;
-    }
-  }
-  if (e.kind === 'coin_pickup' && e.subKind === 'coin') {
-    e.vy += GRAVITY * dt;
-  }
-  if (e.kind === 'score_popup') {
-    e.y += e.vy * T * dt;
-    return;
-  }
+  // shared patrol helper
+  const patrol = () => {
+    e.vy += GRAVITY * T * dt;
+    resolveX(e, level, dt);
+    resolveY(e, level, dt);
+    const ft = Math.floor((e.vx > 0 ? e.x + e.w + 2 : e.x - 2) / T);
+    if (isSolid(tileAt(level, ft, Math.floor((e.y + e.h / 2) / T)))) e.vx = -e.vx;
+    const et = Math.floor((e.vx > 0 ? e.x + e.w : e.x - 1) / T);
+    if (tileAt(level, et, Math.floor((e.y + e.h + 2) / T)) === Tile.AIR && e.y + e.h < level.rows * T - T) e.vx = -e.vx;
+    e.facing = e.vx > 0 ? 'right' : 'left';
+  };
 
-  // Move
-  e.x += e.vx * T * dt;
-  e.y += e.vy * T * dt;
-
-  // Floating coins don't need collision
-  if (e.kind === 'coin_pickup' && e.subKind === 'floating_coin') return;
-
-  // Ground collision for enemies and items
-  if (e.kind === 'enemy' || e.kind === 'item') {
-    // Floor
-    const feetRow = Math.floor(e.y / T);
-    const col = Math.floor(e.x / T);
-    if (feetRow >= 0 && feetRow < level.rows) {
-      if (isSolid(tileAt(level, col, feetRow))) {
-        e.y = feetRow * T;
-        e.vy = e.subKind === 'mask' ? -STAR_BOUNCE_V : 0;
-        e.grounded = true;
-      } else {
-        e.grounded = false;
-      }
-    }
-
-    // Walls
-    const halfW = e.w / 2;
-    const leftCol = Math.floor((e.x - halfW) / T);
-    const rightCol = Math.floor((e.x + halfW - EPS) / T);
-    const bodyRow = Math.floor((e.y - e.h / 2) / T);
-    if (e.vx < 0 && isSolid(tileAt(level, leftCol, bodyRow))) {
-      e.vx = -e.vx;
-      e.facing = 1;
-    } else if (e.vx > 0 && isSolid(tileAt(level, rightCol, bodyRow))) {
-      e.vx = -e.vx;
-      e.facing = -1;
-    }
-
-    // Turn at ledges (enemies only, not items)
-    if (e.kind === 'enemy' && e.grounded && e.subKind !== 'crow' && e.subKind !== 'boss') {
-      const aheadCol = e.vx > 0 ? Math.floor((e.x + halfW + 2) / T) : Math.floor((e.x - halfW - 2) / T);
-      const belowRow = Math.floor(e.y / T);
-      if (!isSolid(tileAt(level, aheadCol, belowRow)) && !isPlatform(tileAt(level, aheadCol, belowRow))) {
-        e.vx = -e.vx;
-        e.facing = e.vx > 0 ? 1 : -1;
-      }
-    }
-
-    // Crow: fly in a sine wave
-    if (e.subKind === 'crow') {
-      e.vy = Math.sin(e.frame * 2) * 3;
-      e.grounded = false;
-    }
-
-    // Boss AI: jump toward nearest player periodically
-    if (e.subKind === 'boss') {
-      e.timer += dt;
-      if (e.timer > 2) {
-        e.timer = 0;
-        const nearest = players.filter((pp) => !pp.dead && !pp.finished)
-          .sort((a, b) => Math.abs(a.x - e.x) - Math.abs(b.x - e.x))[0];
-        if (nearest) {
-          e.facing = nearest.x > e.x ? 1 : -1;
-          e.vx = e.facing * ENEMY_SPEED * 1.5;
-          if (e.grounded) e.vy = -10;
+  switch (sk) {
+    case 'rat': case 'possum': case 'crab': case 'turtle':
+      if (e.vx === 0) e.vx = -(ENEMY_DEFS[sk]?.speed ?? 2) * T;
+      patrol();
+      break;
+    case 'cat':
+      if (e.vx === 0) e.vx = -ENEMY_DEFS.cat.speed * T;
+      patrol();
+      if (distP < 5 && e.vy === 0 && Math.floor(e.timer * 2) % 4 === 0) e.vy = -8 * T;
+      break;
+    case 'snake':
+      if (e.vx === 0) e.vx = -ENEMY_DEFS.snake.speed * T;
+      patrol();
+      break;
+    case 'shell':
+      if (e.shellMoving) {
+        e.vy += GRAVITY * T * dt;
+        resolveX(e, level, dt);
+        resolveY(e, level, dt);
+        const ft = Math.floor((e.vx > 0 ? e.x + e.w + 2 : e.x - 2) / T);
+        if (isSolid(tileAt(level, ft, Math.floor((e.y + e.h / 2) / T)))) e.vx = -e.vx;
+        for (const other of level.entities) {
+          if (other === e || !other.alive || other.kind !== 'enemy') continue;
+          if (Math.abs(other.x - e.x) < (other.w + e.w) / 2 && Math.abs(other.y - e.y) < (other.h + e.h) / 2) other.alive = false;
         }
       }
-    }
-
-    // Off screen bottom: die
-    if (e.y > level.rows * T + T * 4) e.alive = false;
+      break;
+    case 'scorpion':
+      e.vy += GRAVITY * T * dt;
+      e.vx = distP < e.activateRange ? pDirX * 6 * T : (e.vx === 0 ? -ENEMY_DEFS.scorpion.speed * T : e.vx);
+      resolveX(e, level, dt);
+      resolveY(e, level, dt);
+      e.facing = e.vx > 0 ? 'right' : 'left';
+      break;
+    case 'crow':
+      e.x += e.vx * dt;
+      e.y = e.startY + Math.sin(e.timer * 2) * 2 * T;
+      if (e.x < T || e.x > (level.cols - 1) * T) e.vx = -e.vx;
+      e.facing = e.vx > 0 ? 'right' : 'left';
+      break;
+    case 'bat':
+      if (distP < e.activateRange && nearP) {
+        const dx = nearP.x - e.x, dy = nearP.y - e.y;
+        const dist = Math.sqrt(dx * dx + dy * dy) || 1;
+        e.vx = (dx / dist) * 4 * T; e.vy = (dy / dist) * 4 * T;
+        e.x += e.vx * dt; e.y += e.vy * dt;
+        if (e.y > e.startY + 6 * T) e.vy = -3 * T;
+      } else {
+        e.y = e.startY + Math.sin(e.timer * 3) * T * 0.5;
+        e.vx = 0;
+      }
+      e.facing = e.vx >= 0 ? 'right' : 'left';
+      break;
+    case 'eagle':
+      if (distP < e.activateRange && nearP && e.timer > 2 && Math.floor(e.timer * 1.5) % 5 === 0) {
+        e.vx = pDirX * 5 * T; e.vy = 6 * T;
+      }
+      e.x += e.vx * dt; e.y += e.vy * dt;
+      if (e.y > e.startY + 4 * T) { e.vy = -3 * T; e.vx *= 0.5; }
+      if (e.y < e.startY - T) { e.vy = 0; e.vx = 0; e.y = e.startY; }
+      e.facing = e.vx >= 0 ? 'right' : 'left';
+      break;
+    case 'yeti':
+      if (e.vx === 0) e.vx = -ENEMY_DEFS.yeti.speed * T;
+      patrol();
+      if (distP < e.activateRange && nearP && Math.floor(e.timer * 0.7) !== Math.floor((e.timer - dt) * 0.7)) {
+        const sb = spawnEnemy('snowball', Math.floor(e.x / T), Math.floor(e.y / T));
+        sb.vx = pDirX * ENEMY_DEFS.snowball.speed * T;
+        sb.vy = -3 * T;
+        level.entities.push(sb);
+      }
+      break;
+    case 'monkey':
+      if (distP < e.activateRange && nearP && Math.floor(e.timer * 0.5) !== Math.floor((e.timer - dt) * 0.5)) {
+        const co = spawnEnemy('coconut', Math.floor(e.x / T), Math.floor(e.y / T));
+        co.vx = pDirX * ENEMY_DEFS.coconut.speed * T;
+        co.vy = -5 * T;
+        level.entities.push(co);
+      }
+      e.facing = pDirX >= 0 ? 'right' : 'left';
+      break;
+    case 'fish':
+      if (Math.floor(e.timer) % 3 === 0 && e.y >= e.startY) e.vy = -10 * T;
+      e.vy += GRAVITY * T * 0.7 * dt;
+      e.y += e.vy * dt;
+      if (e.y > e.startY) { e.y = e.startY; e.vy = 0; }
+      break;
+    case 'snowball': case 'coconut':
+      e.vy += GRAVITY * T * 0.5 * dt;
+      e.x += e.vx * dt; e.y += e.vy * dt;
+      if (e.y > level.rows * T || e.x < 0 || e.x > level.cols * T) e.alive = false;
+      else {
+        const ty = Math.floor(e.y / T), tx = Math.floor(e.x / T);
+        if (ty >= 0 && ty < level.rows && tx >= 0 && tx < level.cols && isSolid(level.tiles[ty][tx])) e.alive = false;
+      }
+      break;
+    default:
+      if (sk.startsWith('boss_')) {
+        e.vy += GRAVITY * T * dt;
+        resolveX(e, level, dt);
+        resolveY(e, level, dt);
+        if (nearP && !nearP.dead) {
+          const maxHp = ENEMY_DEFS[sk]?.hp ?? 5;
+          const chaseSpeed = (ENEMY_DEFS[sk]?.speed ?? 2) * T * (1 + (1 - e.hp / maxHp) * 0.5);
+          e.vx = pDirX * chaseSpeed;
+          e.facing = pDirX > 0 ? 'right' : 'left';
+          if (e.vy === 0 && Math.floor(e.timer * 0.8) !== Math.floor((e.timer - dt) * 0.8)) {
+            e.vy = -((ENEMY_DEFS[sk]?.speed ?? 2) * 4.5) * T;
+          }
+        }
+        const ft = Math.floor((e.vx > 0 ? e.x + e.w + 2 : e.x - 2) / T);
+        if (isSolid(tileAt(level, ft, Math.floor((e.y + e.h / 2) / T)))) e.vx = -e.vx;
+      }
   }
 
-  // Laser: die if off screen or hits wall
-  if (e.kind === 'projectile') {
-    const col = Math.floor(e.x / T);
-    const row = Math.floor(e.y / T);
-    if (isSolid(tileAt(level, col, row)) || e.x < 0 || e.x > level.cols * T) {
-      e.alive = false;
-    }
-  }
+  if (e.y > level.rows * T + T * 4) e.alive = false;
 }
 
-// ── Player-entity collision ─────────────────────────────────────────────────
+// ── player-entity interactions ──────────────────────────────────
 export function checkPlayerEntity(p: Player, e: Entity): 'stomp' | 'hurt' | 'collect' | null {
-  if (!e.alive || p.dead || p.finished) return null;
+  if (p.dead || !e.alive) return null;
+  const ox = Math.abs(p.x + p.w / 2 - (e.x + e.w / 2)) - (p.w + e.w) / 2;
+  const oy = Math.abs(p.y + p.h / 2 - (e.y + e.h / 2)) - (p.h + e.h) / 2;
+  if (ox >= 0 || oy >= 0) return null;
 
-  const pBox = playerAABB(p);
-  const eBox: AABB = { x: e.x - e.w / 2, y: e.y - e.h, w: e.w, h: e.h };
-  if (!overlaps(pBox, eBox)) return null;
-
+  if (e.kind === 'coin' || e.kind === 'item') return 'collect';
   if (e.kind === 'enemy') {
-    // Stomp: player falling, feet above enemy midpoint
-    if (p.vy > 0 && pBox.y + pBox.h - 4 < eBox.y + eBox.h / 2 && e.stompable) {
-      return 'stomp';
+    const esk = e.subKind as EnemyKind;
+    if (esk === 'shell' && !e.shellMoving) return 'collect';
+    if (esk === 'snowball' || esk === 'coconut') {
+      return (p.hurtTimer <= 0 && p.invTimer <= 0) ? 'hurt' : null;
     }
-    if (p.invincible > 0) return 'stomp'; // invincible kills enemies
-    return 'hurt';
+    if (p.starTimer > 0) return 'stomp';
+    if (p.vy > 0 && p.y + p.h - p.vy * 0.016 < e.y + e.h * 0.5) return 'stomp';
+    if (esk === 'shell' && e.shellMoving) {
+      return (p.hurtTimer <= 0 && p.invTimer <= 0) ? 'hurt' : null;
+    }
+    if (p.hurtTimer <= 0 && p.invTimer <= 0) return 'hurt';
   }
-
-  if (e.kind === 'item' || (e.kind === 'coin_pickup' && e.subKind === 'floating_coin')) {
-    return 'collect';
-  }
-
   return null;
 }
 
-export function handleStomp(p: Player, e: Entity): { killed: boolean; points: number } {
+export function handleStomp(p: Player, e: Entity, _level: Level): number {
+  p.vy = -STOMP_BOUNCE * T;
+  const esk = e.subKind as EnemyKind;
+  if (esk === 'turtle') {
+    e.subKind = 'shell'; e.w = 14; e.h = 10; e.vx = 0; e.shellMoving = false;
+    return 100;
+  }
+  if (esk === 'shell') {
+    e.shellMoving = !e.shellMoving;
+    if (e.shellMoving) e.vx = (p.x < e.x ? 1 : -1) * 8 * T; else e.vx = 0;
+    return 100;
+  }
   e.hp--;
-  p.vy = -STOMP_BOUNCE;
-  if (e.hp <= 0) {
+  if (e.hp <= 0) { e.alive = false; return esk.startsWith('boss') ? 5000 : 100; }
+  return 50;
+}
+
+export function handleHurt(p: Player, _e: Entity): void {
+  if (p.power === 'small') { p.dead = true; p.lives--; p.vy = -10 * T; }
+  else { p.prevPower = p.power; p.power = 'small'; p.h = PH_SMALL; p.hurtTimer = 1.5; p.invTimer = 1.5; }
+}
+
+export function handleCollect(p: Player, e: Entity, _level: Level): number {
+  if (e.kind === 'coin') { e.alive = false; p.coins++; if (p.coins >= 100) { p.coins -= 100; p.lives++; } return 10; }
+  if ((e.subKind as string) === 'shell') {
+    e.shellMoving = true; e.vx = (p.facing === 'right' ? 1 : -1) * 8 * T; return 100;
+  }
+  if (e.kind === 'item') {
     e.alive = false;
-    const pts = e.subKind === 'boss' ? 5000 : e.subKind === 'cat' ? 400 : e.subKind === 'crow' ? 300 : 200;
-    return { killed: true, points: pts };
+    switch (e.subKind as ItemKind) {
+      case 'trash_bag': if (p.power === 'small') { p.power = 'big'; p.h = PH_BIG; p.y -= (PH_BIG - PH_SMALL); } return 200;
+      case 'goggles': p.power = 'laser'; p.h = PH_BIG; p.y -= Math.max(0, PH_BIG - p.h); return 300;
+      case 'mask': p.power = 'invincible'; p.starTimer = INVINCIBILITY_TIME; p.h = PH_BIG; p.y -= Math.max(0, PH_BIG - p.h); return 500;
+      case 'tail_leaf': p.power = 'tail'; p.h = PH_BIG; p.y -= Math.max(0, PH_BIG - p.h); return 300;
+      case 'oneup': p.lives++; return 0;
+    }
   }
-  return { killed: false, points: 100 };
+  return 0;
 }
 
-export function handleHurt(p: Player): boolean {
-  if (p.invincible > 0) return false;
-  if (p.power !== 'small') {
-    p.power = 'small';
-    p.invincible = 2;
-    return false;
-  }
-  // Die
-  p.dead = true;
-  p.deathTimer = 1.5;
-  p.vy = -10;
-  p.vx = 0;
-  return true;
-}
-
-export function handleCollect(p: Player, e: Entity): { item: string; points: number } {
-  e.alive = false;
-  if (e.subKind === 'floating_coin' || e.subKind === 'coin') {
-    p.coins++;
-    if (p.coins >= 100) { p.coins -= 100; p.lives++; }
-    p.score += 50;
-    return { item: 'coin', points: 50 };
-  }
-  if (e.subKind === 'trash_bag') {
-    if (p.power === 'small') p.power = 'big';
-    p.score += 1000;
-    return { item: 'trash_bag', points: 1000 };
-  }
-  if (e.subKind === 'goggles') {
-    p.power = 'laser';
-    p.score += 1000;
-    return { item: 'goggles', points: 1000 };
-  }
-  if (e.subKind === 'tail_leaf') {
-    p.power = 'tail';
-    p.score += 1000;
-    return { item: 'tail_leaf', points: 1000 };
-  }
-  if (e.subKind === 'mask') {
-    p.invincible = INVINCIBLE_TIME;
-    p.score += 2000;
-    return { item: 'mask', points: 2000 };
-  }
-  if (e.subKind === 'oneup') {
-    p.lives++;
-    return { item: 'oneup', points: 0 };
-  }
-  return { item: e.subKind, points: 0 };
-}
-
-// ── Block hit logic ─────────────────────────────────────────────────────────
-export function hitBlock(level: Level, col: number, row: number, power: PowerState): Entity[] {
-  const t = tileAt(level, col, row);
-  const spawned: Entity[] = [];
-  const cx = col * T + T / 2;
-  const cy = row * T;
-
+// ── block hit ───────────────────────────────────────────────────
+export function hitBlock(tx: number, ty: number, level: Level, p: Player): void {
+  const t = tileAt(level, tx, ty);
   if (t === Tile.QUESTION) {
-    setTile(level, col, row, Tile.USED_BOX);
-    spawned.push(spawnCoinPickup(cx, cy));
+    level.tiles[ty][tx] = Tile.SPENT_BOX;
+    p.coins++; p.score += 10;
+    if (p.coins >= 100) { p.coins -= 100; p.lives++; }
   } else if (t === Tile.POWERUP_BOX) {
-    setTile(level, col, row, Tile.USED_BOX);
-    // Spawn power-up based on current state
-    if (power === 'small') {
-      spawned.push(spawnItem('trash_bag', cx, cy));
-    } else if (power === 'big') {
-      spawned.push(spawnItem('goggles', cx, cy));
-    } else if (power === 'laser' || power === 'tail') {
-      spawned.push(spawnItem('mask', cx, cy));
-    }
+    level.tiles[ty][tx] = Tile.SPENT_BOX;
+    let ik: ItemKind;
+    if (p.power === 'small') ik = 'trash_bag';
+    else if (p.power === 'big') ik = Math.random() < 0.5 ? 'goggles' : 'tail_leaf';
+    else ik = Math.random() < 0.3 ? 'mask' : Math.random() < 0.5 ? 'goggles' : 'tail_leaf';
+    level.entities.push(spawnItem(ik, tx * T, ty * T));
   } else if (t === Tile.BRICK) {
-    if (power !== 'small') {
-      setTile(level, col, row, Tile.AIR);
-      spawned.push(...spawnBrickParticle(cx, cy));
-    } else {
-      // Small can't break bricks — just bonk
+    if (p.power !== 'small') level.tiles[ty][tx] = Tile.AIR;
+    else {
+      level.tiles[ty][tx] = Tile.HIT_BRICK;
+      setTimeout(() => { if (level.tiles[ty]?.[tx] === Tile.HIT_BRICK) level.tiles[ty][tx] = Tile.BRICK; }, 150);
     }
-  } else if (t === Tile.HIDDEN) {
-    setTile(level, col, row, Tile.USED_BOX);
-    spawned.push(spawnItem('oneup', cx, cy));
   }
-
-  return spawned;
 }
 
-// ── Laser-entity collision ──────────────────────────────────────────────────
-export function checkLaserEntity(laser: Entity, target: Entity): boolean {
-  if (!laser.alive || !target.alive || target.kind !== 'enemy') return false;
-  const lBox: AABB = { x: laser.x - laser.w / 2, y: laser.y - laser.h / 2, w: laser.w, h: laser.h };
-  const eBox: AABB = { x: target.x - target.w / 2, y: target.y - target.h, w: target.w, h: target.h };
-  return overlaps(lBox, eBox);
+// ── laser-entity check ──────────────────────────────────────────
+export function checkLaserEntity(laser: Entity, e: Entity): boolean {
+  if (!laser.alive || !e.alive || e.kind !== 'enemy') return false;
+  const ox = Math.abs(laser.x + laser.w / 2 - (e.x + e.w / 2)) - (laser.w + e.w) / 2;
+  const oy = Math.abs(laser.y + laser.h / 2 - (e.y + e.h / 2)) - (laser.h + e.h) / 2;
+  if (ox < 0 && oy < 0) { e.hp--; if (e.hp <= 0) e.alive = false; laser.alive = false; return true; }
+  return false;
 }
-
-// ── Multiplayer modes ───────────────────────────────────────────────────────
-export type MultiplayerMode = 'single' | 'turns' | 'coop';
-
-export const PLAYER_COLORS = ['#6688cc', '#cc6644'];
-export const PLAYER_NAMES = ['Bandit', 'Rascal'];

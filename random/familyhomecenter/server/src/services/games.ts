@@ -113,7 +113,7 @@ export const GAMES: Game[] = [
     name: 'Raccoon Bandits',
     stars: 25,
     blurb:
-      'A side-scrolling platformer — run, jump and stomp through 3 worlds as a raccoon bandit! Smash boxes for power-ups: grow big with a trash bag, shoot laser eyes with goggles, go invincible with a bandit mask, or float with a raccoon tail. Play solo, take turns, or team up in 2-player co-op.',
+      'A side-scrolling platformer — run, jump and stomp through 7 worlds (56 levels!) as a raccoon bandit! Suburbs, junkyard, desert, frozen tundra, jungle, ocean and sky — each with unique enemies and a boss. Power-ups, chiptune music, and play online co-op from two different screens!',
   },
 ];
 
