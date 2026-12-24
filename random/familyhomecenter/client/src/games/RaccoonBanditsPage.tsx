@@ -1,13 +1,30 @@
-import { useEffect, useState, useCallback, useRef } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api/client.js';
 import { MemberAvatar } from '../components/MemberAvatar.js';
 import { useFamilyMembers } from '../state/FamilyMemberContext.js';
 import { useLimit, LimitNote, useActivityClock } from '../utils/limits.js';
 import { startPlay } from './plays.js';
-import { RaccoonBanditsRun, type RunResult, type Controls } from './RaccoonBanditsRun.js';
+import { RaccoonBanditsRun, type RunResult, type Controls, type KeyBindings, DEFAULT_KEYS } from './RaccoonBanditsRun.js';
 import { GameSync } from './raccoonNet.js';
 import { WORLDS, ALL_LEVELS, type MultiplayerMode, PLAYER_NAMES } from './raccoonLogic.js';
+
+const BINDINGS_KEY = 'raccoon-bandits-keybindings';
+function loadBindings(): KeyBindings {
+  try { const s = localStorage.getItem(BINDINGS_KEY); if (s) return { ...DEFAULT_KEYS, ...JSON.parse(s) }; } catch {}
+  return { ...DEFAULT_KEYS };
+}
+function saveBindings(kb: KeyBindings) { localStorage.setItem(BINDINGS_KEY, JSON.stringify(kb)); }
+function keyLabel(k: string): string {
+  if (k === ' ') return 'Space';
+  if (k === 'ArrowUp') return 'Up';
+  if (k === 'ArrowDown') return 'Down';
+  if (k === 'ArrowLeft') return 'Left';
+  if (k === 'ArrowRight') return 'Right';
+  if (k === 'Shift') return 'Shift';
+  if (k.length === 1) return k.toUpperCase();
+  return k;
+}
 
 const GAME = 'raccoon-bandits';
 
@@ -23,6 +40,8 @@ export function RaccoonBanditsPage() {
   const [save, setSave] = useState<any>(null);
   const [leaderboard, setLeaderboard] = useState<any[]>([]);
   const [showHelp, setShowHelp] = useState(false);
+  const [keyBindings, setKeyBindings] = useState<KeyBindings>(loadBindings);
+  const [remapping, setRemapping] = useState<keyof KeyBindings | null>(null);
 
   // network co-op state
   const [netSync, setNetSync] = useState<GameSync | null>(null);
@@ -140,6 +159,7 @@ export function RaccoonBanditsPage() {
         onFinish={handleFinish}
         netSync={mode === 'netcoop' ? netSync : null}
         remoteName={peerName}
+        keyBindings={keyBindings}
       />
     );
   }
@@ -241,24 +261,80 @@ export function RaccoonBanditsPage() {
         ▶ Play {ALL_LEVELS[levelIdx]?.name ?? ''}
       </button>
 
-      {/* Controls help */}
+      {/* Controls & key bindings */}
       <div style={{ marginTop: 16 }}>
         <button onClick={() => setShowHelp(!showHelp)}
-          style={{ background: 'none', border: 'none', color: '#4af', cursor: 'pointer', fontSize: 13 }}>
-          {showHelp ? '▾ Hide controls' : '▸ Show controls'}
+          style={{ background: 'none', border: 'none', color: '#4af', cursor: 'pointer', fontSize: 15, fontWeight: 'bold' }}>
+          {showHelp ? '▾ Controls & Key Bindings' : '▸ Controls & Key Bindings'}
         </button>
         {showHelp && (
-          <div style={{ background: '#1a1a2e', padding: 12, borderRadius: 8, marginTop: 4, fontSize: 12, lineHeight: 1.6 }}>
-            <strong>Player 1:</strong> Arrow keys / WASD to move • Z or Space = Jump • X or Shift = Run/Shoot<br/>
-            <strong>Player 2 (local):</strong> IJKL to move • I = Jump • O = Run<br/>
-            <strong>Touch:</strong> D-pad + A (jump) + B (run)<br/><br/>
-            <strong>Tips:</strong><br/>
-            • Run fast + jump = jump further & higher!<br/>
-            • Stomp enemies by landing on them<br/>
-            • Hit ? boxes for coins, ! boxes for power-ups<br/>
-            • Power-ups: Trash Bag (grow), Goggles (laser eyes), Mask (invincible), Leaf (float)<br/>
-            • Kick turtle shells into other enemies<br/>
-            • Boss fights at the end of each world (level 8)
+          <div style={{ background: '#1a1a2e', padding: 16, borderRadius: 8, marginTop: 6 }}>
+            {/* Key binding remapper */}
+            <h3 style={{ margin: '0 0 10px', fontSize: 16 }}>Key Bindings</h3>
+            <p style={{ fontSize: 13, color: '#aaa', margin: '0 0 10px' }}>Click a key to change it, then press the new key.</p>
+            <div style={{ display: 'grid', gridTemplateColumns: '80px 1fr', gap: '6px 12px', alignItems: 'center', marginBottom: 16 }}>
+              {(['up', 'down', 'left', 'right', 'jump', 'run'] as Array<keyof KeyBindings>).map(action => (
+                <React.Fragment key={action}>
+                  <span style={{ fontSize: 15, color: '#ccc', textTransform: 'capitalize', fontWeight: 'bold' }}>
+                    {action === 'jump' ? 'A (Jump)' : action === 'run' ? 'B (Run)' : action.charAt(0).toUpperCase() + action.slice(1)}
+                  </span>
+                  <button
+                    onClick={() => setRemapping(action)}
+                    onKeyDown={(e) => {
+                      if (remapping === action) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        const newKb = { ...keyBindings, [action]: e.key };
+                        setKeyBindings(newKb);
+                        saveBindings(newKb);
+                        setRemapping(null);
+                      }
+                    }}
+                    style={{
+                      padding: '8px 16px', fontSize: 16, fontWeight: 'bold', minWidth: 80, textAlign: 'center',
+                      background: remapping === action ? '#446' : '#222',
+                      color: remapping === action ? '#ff0' : '#fff',
+                      border: remapping === action ? '2px solid #ff0' : '2px solid #555',
+                      borderRadius: 6, cursor: 'pointer',
+                      animation: remapping === action ? 'pulse 1s infinite' : 'none',
+                    }}>
+                    {remapping === action ? 'Press a key...' : keyLabel(keyBindings[action])}
+                  </button>
+                </React.Fragment>
+              ))}
+            </div>
+            <button onClick={() => { setKeyBindings({ ...DEFAULT_KEYS }); saveBindings(DEFAULT_KEYS); }}
+              style={{ padding: '6px 14px', background: '#333', color: '#aaa', border: '1px solid #555', borderRadius: 6, cursor: 'pointer', fontSize: 13, marginBottom: 16 }}>
+              Reset to defaults
+            </button>
+
+            {/* Player 2 info */}
+            <h3 style={{ margin: '16px 0 8px', fontSize: 16 }}>Player 2 (Local Co-op)</h3>
+            <div style={{ display: 'grid', gridTemplateColumns: '80px 1fr', gap: '4px 12px', fontSize: 15, color: '#ccc' }}>
+              <span style={{ fontWeight: 'bold' }}>Left</span><span>J</span>
+              <span style={{ fontWeight: 'bold' }}>Right</span><span>L</span>
+              <span style={{ fontWeight: 'bold' }}>Up</span><span>I</span>
+              <span style={{ fontWeight: 'bold' }}>Down</span><span>K</span>
+              <span style={{ fontWeight: 'bold' }}>Jump</span><span>I</span>
+              <span style={{ fontWeight: 'bold' }}>Run</span><span>O</span>
+            </div>
+
+            {/* Touch */}
+            <h3 style={{ margin: '16px 0 8px', fontSize: 16 }}>Touch / Tablet</h3>
+            <p style={{ fontSize: 15, color: '#ccc', margin: 0 }}>D-pad on the left, A (jump) and B (run) buttons on the right.</p>
+
+            {/* Tips */}
+            <h3 style={{ margin: '16px 0 8px', fontSize: 16 }}>Tips</h3>
+            <ul style={{ fontSize: 15, color: '#ccc', margin: 0, paddingLeft: 20, lineHeight: 1.8 }}>
+              <li>Run fast + jump = jump further and higher!</li>
+              <li>Stomp enemies by landing on them from above</li>
+              <li>Hit ? boxes for coins, ! boxes for power-ups</li>
+              <li>Power-ups: Trash Bag (grow big), Goggles (laser eyes), Mask (invincible), Leaf (float down slowly)</li>
+              <li>Stomp a turtle to turn it into a shell, then kick it into other enemies</li>
+              <li>Boss fight at the end of each world (level 8) — stomp the boss 5+ times!</li>
+              <li>Ice worlds are slippery, ocean worlds let you swim</li>
+              <li>Cloud platforms break if you stand on them too long</li>
+            </ul>
           </div>
         )}
       </div>

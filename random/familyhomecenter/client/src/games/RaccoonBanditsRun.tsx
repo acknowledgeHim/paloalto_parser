@@ -15,16 +15,23 @@ import {
 } from './raccoonLogic.js';
 import { MusicEngine, worldTrackIndex, BOSS_TRACK } from './raccoonMusic.js';
 import type { GameSync, NetPlayerState } from './raccoonNet.js';
+import { buildSpriteCache, walkFrame, type SpriteCache } from './raccoonSprites.js';
 
 // ── types ───────────────────────────────────────────────────────
 type Sprite = string[][];
 export interface RunResult { score: number; coins: number; levelIdx: number }
+export interface KeyBindings {
+  up: string; down: string; left: string; right: string;
+  jump: string; run: string;
+}
+export const DEFAULT_KEYS: KeyBindings = { up: 'ArrowUp', down: 'ArrowDown', left: 'ArrowLeft', right: 'ArrowRight', jump: 'z', run: 'x' };
 export interface Controls {
   mode: MultiplayerMode;
   levelIdx: number;
   onFinish: (r: RunResult) => void;
   netSync?: GameSync | null;
   remoteName?: string;
+  keyBindings?: KeyBindings;
 }
 
 interface GameState {
@@ -82,6 +89,17 @@ function drawSprite(ctx: CanvasRenderingContext2D, sp: Sprite, x: number, y: num
   for (let r = 0; r < h; r++) for (let c = 0; c < w; c++) {
     const clr = sp[r][flip ? w - 1 - c : c];
     if (clr && clr !== '.') { ctx.fillStyle = clr; ctx.fillRect(x + c, y + r, 1, 1); }
+  }
+}
+function blitSprite(ctx: CanvasRenderingContext2D, cv: HTMLCanvasElement, x: number, y: number, flip = false) {
+  if (flip) {
+    ctx.save();
+    ctx.translate(x + cv.width, y);
+    ctx.scale(-1, 1);
+    ctx.drawImage(cv, 0, 0);
+    ctx.restore();
+  } else {
+    ctx.drawImage(cv, x, y);
   }
 }
 
@@ -426,89 +444,160 @@ function getItemSprite(sk: string): Sprite {
 // ── tile drawing ────────────────────────────────────────────────
 function drawTile(ctx: CanvasRenderingContext2D, tile: Tile, x: number, y: number, theme: TileTheme) {
   switch (tile) {
-    case Tile.GRASS:
-      ctx.fillStyle = theme.grassTop; ctx.fillRect(x, y, T, 3);
-      ctx.fillStyle = theme.groundA; ctx.fillRect(x, y + 3, T, T - 3);
-      ctx.fillStyle = theme.grassBot;
-      ctx.fillRect(x + 2, y + 1, 2, 1); ctx.fillRect(x + 10, y + 2, 3, 1);
-      break;
-    case Tile.ICE:
-      ctx.fillStyle = '#adf'; ctx.fillRect(x, y, T, 3);
-      ctx.fillStyle = '#89b'; ctx.fillRect(x, y + 3, T, T - 3);
-      ctx.fillStyle = '#cef'; ctx.fillRect(x + 3, y + 1, 4, 1); ctx.fillRect(x + 10, y, 2, 1);
-      break;
-    case Tile.GROUND:
+    case Tile.GRASS: {
       ctx.fillStyle = theme.groundA; ctx.fillRect(x, y, T, T);
-      ctx.fillStyle = theme.groundB; ctx.fillRect(x + 4, y + 4, 3, 3); ctx.fillRect(x + 10, y + 8, 4, 3);
+      ctx.fillStyle = theme.groundB; ctx.fillRect(x + 3, y + 6, 4, 3); ctx.fillRect(x + 10, y + 10, 3, 3);
+      ctx.fillStyle = theme.grassTop; ctx.fillRect(x, y, T, 4);
+      ctx.fillStyle = theme.grassBot;
+      ctx.fillRect(x + 1, y + 1, 3, 1); ctx.fillRect(x + 6, y + 2, 2, 1); ctx.fillRect(x + 11, y + 1, 3, 1);
+      // grass blades
+      ctx.fillRect(x + 2, y - 1, 1, 2); ctx.fillRect(x + 7, y - 1, 1, 2); ctx.fillRect(x + 13, y, 1, 1);
       break;
+    }
+    case Tile.ICE: {
+      ctx.fillStyle = '#8ab8d8'; ctx.fillRect(x, y, T, T);
+      ctx.fillStyle = '#7aa8c8'; ctx.fillRect(x + 2, y + 5, 5, 4); ctx.fillRect(x + 9, y + 9, 4, 4);
+      ctx.fillStyle = '#b0daf0'; ctx.fillRect(x, y, T, 4);
+      ctx.fillStyle = '#d0eeff';
+      ctx.fillRect(x + 2, y + 1, 4, 1); ctx.fillRect(x + 9, y, 3, 2);
+      ctx.fillStyle = 'rgba(255,255,255,0.3)';
+      ctx.fillRect(x + 1, y + 2, 6, 1); ctx.fillRect(x + 10, y + 6, 4, 1);
+      break;
+    }
+    case Tile.GROUND: {
+      ctx.fillStyle = theme.groundA; ctx.fillRect(x, y, T, T);
+      ctx.fillStyle = theme.groundB;
+      ctx.fillRect(x + 2, y + 3, 3, 3); ctx.fillRect(x + 8, y + 8, 4, 3);
+      ctx.fillRect(x + 12, y + 2, 2, 2); ctx.fillRect(x + 1, y + 10, 3, 2);
+      break;
+    }
     case Tile.BRICK:
-    case Tile.HIT_BRICK:
+    case Tile.HIT_BRICK: {
       ctx.fillStyle = theme.brickA; ctx.fillRect(x, y, T, T);
       ctx.fillStyle = theme.brickM;
       ctx.fillRect(x, y, T, 1); ctx.fillRect(x, y + 7, T, 1);
       ctx.fillRect(x + 7, y, 1, 8); ctx.fillRect(x + 3, y + 8, 1, 8); ctx.fillRect(x + 11, y + 8, 1, 8);
-      if (tile === Tile.HIT_BRICK) { ctx.fillStyle = theme.brickB; ctx.fillRect(x + 2, y + 2, 3, 3); }
+      // highlights
+      ctx.fillStyle = theme.brickB;
+      ctx.fillRect(x + 1, y + 1, 2, 1); ctx.fillRect(x + 9, y + 1, 2, 1);
+      ctx.fillRect(x + 5, y + 9, 2, 1); ctx.fillRect(x + 13, y + 9, 2, 1);
+      // shadow on bottom/right edges
+      ctx.fillStyle = 'rgba(0,0,0,0.15)';
+      ctx.fillRect(x + 6, y + 5, 1, 2); ctx.fillRect(x + 1, y + 13, 2, 2);
+      if (tile === Tile.HIT_BRICK) { ctx.fillStyle = 'rgba(0,0,0,0.2)'; ctx.fillRect(x, y, T, T); }
       break;
-    case Tile.QUESTION:
+    }
+    case Tile.QUESTION: {
       ctx.fillStyle = '#da2'; ctx.fillRect(x, y, T, T);
       ctx.fillStyle = '#fb4'; ctx.fillRect(x + 1, y + 1, T - 2, T - 2);
-      ctx.fillStyle = '#fff'; ctx.font = '10px monospace'; ctx.fillText('?', x + 4, y + 12);
+      ctx.fillStyle = '#fda'; ctx.fillRect(x + 2, y + 2, 3, 2);
+      ctx.fillStyle = '#c80'; ctx.fillRect(x + T - 3, y + T - 3, 2, 2);
+      ctx.fillStyle = '#fff'; ctx.font = 'bold 10px monospace'; ctx.fillText('?', x + 4, y + 12);
+      ctx.fillStyle = 'rgba(255,255,255,0.3)'; ctx.fillRect(x + 1, y + 1, T - 2, 1);
       break;
-    case Tile.POWERUP_BOX:
-      ctx.fillStyle = '#d42'; ctx.fillRect(x, y, T, T);
-      ctx.fillStyle = '#f64'; ctx.fillRect(x + 1, y + 1, T - 2, T - 2);
-      ctx.fillStyle = '#fff'; ctx.font = '10px monospace'; ctx.fillText('!', x + 5, y + 12);
+    }
+    case Tile.POWERUP_BOX: {
+      ctx.fillStyle = '#c22'; ctx.fillRect(x, y, T, T);
+      ctx.fillStyle = '#e44'; ctx.fillRect(x + 1, y + 1, T - 2, T - 2);
+      ctx.fillStyle = '#f88'; ctx.fillRect(x + 2, y + 2, 3, 2);
+      ctx.fillStyle = '#a11'; ctx.fillRect(x + T - 3, y + T - 3, 2, 2);
+      ctx.fillStyle = '#fff'; ctx.font = 'bold 10px monospace'; ctx.fillText('!', x + 5, y + 12);
+      ctx.fillStyle = 'rgba(255,255,255,0.3)'; ctx.fillRect(x + 1, y + 1, T - 2, 1);
       break;
-    case Tile.SPENT_BOX:
-      ctx.fillStyle = '#555'; ctx.fillRect(x, y, T, T);
-      ctx.fillStyle = '#666'; ctx.fillRect(x + 1, y + 1, T - 2, T - 2);
+    }
+    case Tile.SPENT_BOX: {
+      ctx.fillStyle = '#444'; ctx.fillRect(x, y, T, T);
+      ctx.fillStyle = '#555'; ctx.fillRect(x + 1, y + 1, T - 2, T - 2);
+      ctx.fillStyle = '#4a4a4a'; ctx.fillRect(x + 3, y + 3, 3, 3); ctx.fillRect(x + 9, y + 9, 3, 3);
       break;
-    case Tile.PIPE_TL: case Tile.PIPE_TR:
+    }
+    case Tile.PIPE_TL: case Tile.PIPE_TR: {
       ctx.fillStyle = theme.pipeRim; ctx.fillRect(x, y, T, T);
       ctx.fillStyle = theme.pipeA; ctx.fillRect(x + 1, y + 2, T - 2, T - 2);
+      // rim highlight
+      ctx.fillStyle = 'rgba(255,255,255,0.15)'; ctx.fillRect(x + 1, y, T - 2, 2);
+      // rim shadow
+      ctx.fillStyle = 'rgba(0,0,0,0.1)'; ctx.fillRect(x, y + T - 1, T, 1);
       break;
-    case Tile.PIPE_L: case Tile.PIPE_R:
+    }
+    case Tile.PIPE_L: case Tile.PIPE_R: {
       ctx.fillStyle = theme.pipeA; ctx.fillRect(x + 2, y, T - 4, T);
-      ctx.fillStyle = theme.pipeB; ctx.fillRect(x + 2, y, 2, T);
+      ctx.fillStyle = theme.pipeB; ctx.fillRect(x + 2, y, 3, T);
+      ctx.fillStyle = 'rgba(255,255,255,0.1)'; ctx.fillRect(x + 3, y, 1, T);
+      ctx.fillStyle = 'rgba(0,0,0,0.1)'; ctx.fillRect(x + T - 3, y, 1, T);
       break;
-    case Tile.STONE:
+    }
+    case Tile.STONE: {
       ctx.fillStyle = theme.stoneA; ctx.fillRect(x, y, T, T);
-      ctx.fillStyle = theme.stoneB; ctx.fillRect(x + 2, y + 2, 4, 4); ctx.fillRect(x + 10, y + 8, 4, 4);
+      ctx.fillStyle = theme.stoneB;
+      ctx.fillRect(x + 1, y + 1, 5, 5); ctx.fillRect(x + 8, y + 7, 5, 5);
+      ctx.fillRect(x + 10, y + 1, 4, 3);
+      ctx.fillStyle = 'rgba(255,255,255,0.1)'; ctx.fillRect(x, y, T, 1);
+      ctx.fillStyle = 'rgba(0,0,0,0.1)'; ctx.fillRect(x, y + T - 1, T, 1);
       break;
-    case Tile.FLAG_POLE:
-      ctx.fillStyle = '#888'; ctx.fillRect(x + 7, y, 2, T);
+    }
+    case Tile.FLAG_POLE: {
+      ctx.fillStyle = '#999'; ctx.fillRect(x + 7, y, 2, T);
+      ctx.fillStyle = '#bbb'; ctx.fillRect(x + 7, y, 1, T);
       break;
-    case Tile.FLAG_TOP:
-      ctx.fillStyle = '#888'; ctx.fillRect(x + 7, y, 2, T);
-      ctx.fillStyle = '#f44'; ctx.fillRect(x, y, 7, 8);
-      ctx.fillStyle = '#d22'; ctx.fillRect(x, y, 7, 2);
+    }
+    case Tile.FLAG_TOP: {
+      ctx.fillStyle = '#999'; ctx.fillRect(x + 7, y, 2, T);
+      ctx.fillStyle = '#bbb'; ctx.fillRect(x + 7, y, 1, T);
+      // flag
+      ctx.fillStyle = '#e33'; ctx.fillRect(x, y, 7, 8);
+      ctx.fillStyle = '#f55'; ctx.fillRect(x, y, 7, 3);
+      ctx.fillStyle = '#c22'; ctx.fillRect(x, y + 6, 7, 2);
+      // star on flag
+      ctx.fillStyle = '#ff0';
+      ctx.fillRect(x + 3, y + 3, 1, 2); ctx.fillRect(x + 2, y + 4, 3, 1);
       break;
-    case Tile.CASTLE_WALL:
-      ctx.fillStyle = '#aa8'; ctx.fillRect(x, y, T, T);
-      ctx.fillStyle = '#887'; ctx.fillRect(x, y + 7, T, 1); ctx.fillRect(x + 7, y, 1, T);
+    }
+    case Tile.CASTLE_WALL: {
+      ctx.fillStyle = '#bb9'; ctx.fillRect(x, y, T, T);
+      ctx.fillStyle = '#998';
+      ctx.fillRect(x, y + 7, T, 1); ctx.fillRect(x + 7, y, 1, T);
+      ctx.fillStyle = '#ccb'; ctx.fillRect(x + 1, y + 1, 2, 2);
+      ctx.fillStyle = 'rgba(0,0,0,0.05)'; ctx.fillRect(x + 5, y + 9, 6, 5);
       break;
-    case Tile.CASTLE_TOP:
-      ctx.fillStyle = '#aa8'; ctx.fillRect(x, y, T, T);
-      ctx.fillStyle = '#cc9';
+    }
+    case Tile.CASTLE_TOP: {
+      ctx.fillStyle = '#bb9'; ctx.fillRect(x, y, T, T);
+      ctx.fillStyle = '#ddb';
       ctx.fillRect(x, y, 4, 6); ctx.fillRect(x + 6, y, 4, 6); ctx.fillRect(x + 12, y, 4, 6);
+      ctx.fillStyle = '#ccb';
+      ctx.fillRect(x + 1, y + 1, 2, 2); ctx.fillRect(x + 7, y + 1, 2, 2); ctx.fillRect(x + 13, y + 1, 2, 2);
       break;
-    case Tile.PLATFORM:
-      ctx.fillStyle = '#886'; ctx.fillRect(x, y, T, 4);
-      ctx.fillStyle = '#775'; ctx.fillRect(x, y + 4, T, 2);
+    }
+    case Tile.PLATFORM: {
+      ctx.fillStyle = '#997755'; ctx.fillRect(x, y, T, 5);
+      ctx.fillStyle = '#886644'; ctx.fillRect(x, y + 5, T, 1);
+      ctx.fillStyle = '#aa8866'; ctx.fillRect(x, y, T, 2);
+      ctx.fillStyle = 'rgba(0,0,0,0.1)'; ctx.fillRect(x, y + 4, T, 1);
       break;
-    case Tile.CLOUD:
-      ctx.fillStyle = '#eee'; ctx.fillRect(x, y, T, 4);
-      ctx.fillStyle = '#ddd'; ctx.fillRect(x, y + 4, T, 2);
+    }
+    case Tile.CLOUD: {
+      ctx.fillStyle = '#eef4ff'; ctx.fillRect(x, y, T, 5);
+      ctx.fillStyle = '#dde8f0'; ctx.fillRect(x, y + 5, T, 1);
+      ctx.fillStyle = '#fff'; ctx.fillRect(x + 2, y + 1, 4, 1); ctx.fillRect(x + 10, y, 3, 1);
       break;
-    case Tile.WATER:
-      ctx.fillStyle = 'rgba(30,80,180,0.5)'; ctx.fillRect(x, y, T, T);
-      ctx.fillStyle = 'rgba(100,180,255,0.3)';
-      ctx.fillRect(x + 2, y + 2, 4, 2); ctx.fillRect(x + 10, y + 8, 4, 2);
+    }
+    case Tile.WATER: {
+      ctx.fillStyle = 'rgba(20,70,170,0.55)'; ctx.fillRect(x, y, T, T);
+      ctx.fillStyle = 'rgba(60,140,220,0.25)';
+      ctx.fillRect(x + 1, y + 2, 5, 2); ctx.fillRect(x + 8, y + 8, 5, 2);
+      ctx.fillStyle = 'rgba(140,200,255,0.2)';
+      ctx.fillRect(x + 3, y + 5, 3, 1); ctx.fillRect(x + 10, y + 12, 4, 1);
       break;
-    case Tile.QUICKSAND:
-      ctx.fillStyle = '#c94'; ctx.fillRect(x, y, T, T);
-      ctx.fillStyle = '#b83'; ctx.fillRect(x + 3, y + 3, 3, 2); ctx.fillRect(x + 9, y + 7, 4, 2);
+    }
+    case Tile.QUICKSAND: {
+      ctx.fillStyle = '#c99444'; ctx.fillRect(x, y, T, T);
+      ctx.fillStyle = '#b88333';
+      ctx.fillRect(x + 2, y + 3, 4, 2); ctx.fillRect(x + 8, y + 7, 5, 2);
+      ctx.fillStyle = '#daa555';
+      ctx.fillRect(x + 1, y + 1, 3, 1); ctx.fillRect(x + 10, y + 4, 3, 1);
       break;
+    }
   }
 }
 
@@ -517,85 +606,197 @@ function drawBackground(ctx: CanvasRenderingContext2D, bg: BgTheme, camX: number
   // sky gradient
   const grad = ctx.createLinearGradient(0, 0, 0, h);
   grad.addColorStop(0, bg.skyTop);
-  grad.addColorStop(1, bg.skyBot);
+  grad.addColorStop(0.7, bg.skyBot);
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, w, h);
 
-  // clouds
+  // distant clouds (slow parallax)
+  const dcx = -(camX * 0.08) % 300;
+  ctx.fillStyle = bg.cloudColor;
+  ctx.globalAlpha = 0.3;
+  for (let i = 0; i < 4; i++) {
+    const bx = dcx + i * 150 + 30;
+    const by = 10 + (i * 7) % 15;
+    ctx.beginPath();
+    ctx.arc(bx, by, 18, 0, Math.PI * 2);
+    ctx.arc(bx + 22, by - 5, 14, 0, Math.PI * 2);
+    ctx.arc(bx + 40, by - 2, 16, 0, Math.PI * 2);
+    ctx.arc(bx + 10, by + 2, 12, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+
+  // near clouds
   const cx = -(camX * 0.2) % 200;
   ctx.fillStyle = bg.cloudColor;
   for (let i = 0; i < 6; i++) {
     const bx = cx + i * 100 + 20;
-    const by = 20 + (i % 3) * 15;
+    const by = 25 + (i % 3) * 18;
     ctx.beginPath();
-    ctx.arc(bx, by, 12, 0, Math.PI * 2);
-    ctx.arc(bx + 15, by - 4, 10, 0, Math.PI * 2);
-    ctx.arc(bx + 28, by, 12, 0, Math.PI * 2);
+    ctx.arc(bx, by, 10, 0, Math.PI * 2);
+    ctx.arc(bx + 12, by - 4, 8, 0, Math.PI * 2);
+    ctx.arc(bx + 22, by - 1, 10, 0, Math.PI * 2);
+    ctx.arc(bx + 7, by + 3, 7, 0, Math.PI * 2);
     ctx.fill();
+    // cloud highlight
+    ctx.fillStyle = 'rgba(255,255,255,0.4)';
+    ctx.beginPath(); ctx.arc(bx + 5, by - 5, 5, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = bg.cloudColor;
   }
 
-  // far scenery
+  // far scenery - mid parallax layer
+  const fx2 = -(camX * 0.15) % 200;
+  ctx.globalAlpha = 0.35;
+  ctx.fillStyle = bg.farColor;
+  switch (bg.farType) {
+    case 'hills':
+      for (let i = 0; i < 5; i++) {
+        const bx = fx2 + i * 100;
+        ctx.beginPath(); ctx.arc(bx, h - 30, 60, Math.PI, 0); ctx.fill();
+      }
+      break;
+    case 'mountains':
+      for (let i = 0; i < 4; i++) {
+        const bx = fx2 + i * 120;
+        ctx.beginPath(); ctx.moveTo(bx, h - 30); ctx.lineTo(bx + 40, h - 110); ctx.lineTo(bx + 80, h - 30); ctx.fill();
+      }
+      break;
+  }
+  ctx.globalAlpha = 1;
+
+  // far scenery - main layer
   const fx = -(camX * 0.3) % 160;
   ctx.fillStyle = bg.farColor;
   switch (bg.farType) {
     case 'hills':
-      for (let i = 0; i < 6; i++) {
-        const bx = fx + i * 80;
-        ctx.beginPath(); ctx.arc(bx, h - 40, 50, Math.PI, 0); ctx.fill();
+      for (let i = 0; i < 7; i++) {
+        const bx = fx + i * 75;
+        const rr = 35 + (i * 11) % 20;
+        ctx.beginPath(); ctx.arc(bx, h - 40, rr, Math.PI, 0); ctx.fill();
+      }
+      // grass on hills
+      ctx.fillStyle = 'rgba(50,120,50,0.3)';
+      for (let i = 0; i < 7; i++) {
+        const bx = fx + i * 75;
+        ctx.beginPath(); ctx.arc(bx, h - 40, 30, Math.PI, 0); ctx.fill();
       }
       break;
-    case 'buildings':
-      for (let i = 0; i < 8; i++) {
-        const bx = fx + i * 50;
-        const bh = 30 + (i * 17) % 40;
-        ctx.fillRect(bx, h - 40 - bh, 30, bh);
+    case 'buildings': {
+      for (let i = 0; i < 9; i++) {
+        const bx = fx + i * 45;
+        const bh = 25 + (i * 17) % 45;
+        ctx.fillStyle = bg.farColor;
+        ctx.fillRect(bx, h - 40 - bh, 28, bh);
+        // windows
+        ctx.fillStyle = 'rgba(255,220,100,0.6)';
+        for (let wy = 0; wy < Math.floor(bh / 10); wy++) {
+          for (let wx = 0; wx < 3; wx++) {
+            if ((wy + wx + i) % 3 !== 0)
+              ctx.fillRect(bx + 3 + wx * 8, h - 40 - bh + 4 + wy * 10, 4, 5);
+          }
+        }
       }
       break;
+    }
     case 'pyramids':
       for (let i = 0; i < 4; i++) {
         const bx = fx + i * 120 + 20;
+        ctx.fillStyle = bg.farColor;
         ctx.beginPath(); ctx.moveTo(bx, h - 40); ctx.lineTo(bx + 40, h - 100); ctx.lineTo(bx + 80, h - 40); ctx.fill();
+        // brick lines
+        ctx.strokeStyle = 'rgba(0,0,0,0.1)';
+        ctx.lineWidth = 0.5;
+        for (let ly = 0; ly < 6; ly++) {
+          const yy = h - 40 - ly * 10;
+          const lx = bx + (ly * 7);
+          ctx.beginPath(); ctx.moveTo(lx, yy); ctx.lineTo(bx + 80 - ly * 7, yy); ctx.stroke();
+        }
       }
       break;
     case 'mountains':
-      for (let i = 0; i < 5; i++) {
-        const bx = fx + i * 100;
-        ctx.beginPath(); ctx.moveTo(bx, h - 40); ctx.lineTo(bx + 30, h - 100); ctx.lineTo(bx + 60, h - 40); ctx.fill();
+      for (let i = 0; i < 6; i++) {
+        const bx = fx + i * 90;
+        const mh = 50 + (i * 13) % 40;
+        ctx.fillStyle = bg.farColor;
+        ctx.beginPath(); ctx.moveTo(bx, h - 40); ctx.lineTo(bx + 25, h - 40 - mh); ctx.lineTo(bx + 50, h - 40); ctx.fill();
+        // snow cap
+        ctx.fillStyle = 'rgba(255,255,255,0.6)';
+        ctx.beginPath();
+        ctx.moveTo(bx + 25, h - 40 - mh);
+        ctx.lineTo(bx + 20, h - 40 - mh + 12);
+        ctx.lineTo(bx + 30, h - 40 - mh + 12);
+        ctx.fill();
       }
       break;
     case 'trees':
-      for (let i = 0; i < 8; i++) {
-        const bx = fx + i * 50 + 10;
-        ctx.fillRect(bx + 8, h - 60, 4, 20);
-        ctx.beginPath(); ctx.arc(bx + 10, h - 65, 15, 0, Math.PI * 2); ctx.fill();
+      for (let i = 0; i < 10; i++) {
+        const bx = fx + i * 42 + 10;
+        const th = 15 + (i * 7) % 10;
+        // trunk
+        ctx.fillStyle = '#5a3a20';
+        ctx.fillRect(bx + 6, h - 40 - th, 4, th);
+        // foliage layers
+        ctx.fillStyle = bg.farColor;
+        ctx.beginPath();
+        ctx.arc(bx + 8, h - 40 - th - 5, 10, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = 'rgba(30,100,30,0.5)';
+        ctx.beginPath();
+        ctx.arc(bx + 8, h - 40 - th - 10, 7, 0, Math.PI * 2); ctx.fill();
       }
       break;
     case 'coral':
-      for (let i = 0; i < 6; i++) {
-        const bx = fx + i * 70 + 10;
-        const ch = 20 + (i * 13) % 30;
-        ctx.fillRect(bx, h - 40 - ch, 6, ch);
-        ctx.fillRect(bx + 10, h - 40 - ch * 0.7, 4, ch * 0.7);
-        ctx.fillRect(bx + 18, h - 40 - ch * 0.5, 5, ch * 0.5);
+      for (let i = 0; i < 8; i++) {
+        const bx = fx + i * 55 + 10;
+        const ch = 15 + (i * 13) % 30;
+        // coral branches
+        ctx.fillStyle = bg.farColor;
+        ctx.fillRect(bx, h - 40 - ch, 5, ch);
+        ctx.fillRect(bx + 8, h - 40 - ch * 0.7, 4, ch * 0.7);
+        ctx.fillRect(bx + 14, h - 40 - ch * 0.5, 3, ch * 0.5);
+        // coral tips
+        ctx.fillStyle = 'rgba(255,100,100,0.4)';
+        ctx.beginPath(); ctx.arc(bx + 2, h - 40 - ch, 4, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(bx + 10, h - 40 - ch * 0.7, 3, 0, Math.PI * 2); ctx.fill();
       }
       break;
     case 'clouds':
-      for (let i = 0; i < 5; i++) {
-        const bx = fx + i * 90 + 10;
-        ctx.beginPath(); ctx.arc(bx, h - 60, 20, 0, Math.PI * 2); ctx.arc(bx + 25, h - 65, 15, 0, Math.PI * 2); ctx.fill();
+      for (let i = 0; i < 6; i++) {
+        const bx = fx + i * 80 + 10;
+        ctx.beginPath();
+        ctx.arc(bx, h - 55, 16, 0, Math.PI * 2);
+        ctx.arc(bx + 20, h - 60, 12, 0, Math.PI * 2);
+        ctx.arc(bx + 10, h - 50, 10, 0, Math.PI * 2);
+        ctx.fill();
       }
       break;
   }
 
+  // ground gradient strip
+  ctx.fillStyle = 'rgba(0,0,0,0.08)';
+  ctx.fillRect(0, h - 42, w, 2);
+
   // weather particles
   if (bg.weatherType) {
-    ctx.fillStyle = bg.weatherType === 'snow' ? '#fff' : bg.weatherType === 'sand' ? '#da4' : bg.weatherType === 'bubbles' ? 'rgba(150,220,255,0.5)' : '#8af';
-    for (let i = 0; i < 40; i++) {
+    const wt = bg.weatherType;
+    for (let i = 0; i < 50; i++) {
       const seed = i * 137 + 42;
-      const px = ((seed * 7 + time * (30 + i * 3) + camX * 0.5) % (w + 40)) - 20;
-      const py = ((seed * 13 + time * (20 + i * 2)) % (h + 20)) - 10;
-      const sz = bg.weatherType === 'snow' ? 2 : 1;
-      ctx.fillRect(px, py, sz, sz);
+      const px = ((seed * 7 + time * (25 + i * 2.5) + camX * 0.5) % (w + 40)) - 20;
+      const py = ((seed * 13 + time * (18 + i * 1.5)) % (h + 20)) - 10;
+      if (wt === 'snow') {
+        const sz = 1 + (i % 3);
+        ctx.fillStyle = `rgba(255,255,255,${0.5 + (i % 3) * 0.15})`;
+        ctx.beginPath(); ctx.arc(px, py, sz * 0.5, 0, Math.PI * 2); ctx.fill();
+      } else if (wt === 'sand') {
+        ctx.fillStyle = `rgba(220,180,80,${0.4 + (i % 3) * 0.1})`;
+        ctx.fillRect(px, py, 1, 1);
+      } else if (wt === 'bubbles') {
+        ctx.strokeStyle = `rgba(150,220,255,${0.3 + (i % 3) * 0.1})`;
+        ctx.lineWidth = 0.3;
+        ctx.beginPath(); ctx.arc(px, py, 1 + i % 2, 0, Math.PI * 2); ctx.stroke();
+      } else {
+        ctx.fillStyle = `rgba(130,170,255,${0.3 + (i % 2) * 0.1})`;
+        ctx.fillRect(px, py, 0.5, 2 + i % 2);
+      }
     }
   }
 }
@@ -606,21 +807,31 @@ function drawCoin(ctx: CanvasRenderingContext2D, x: number, y: number, time: num
   const w = [10, 6, 2, 6][phase];
   const ox = (10 - w) / 2;
   ctx.fillStyle = '#fc0'; ctx.fillRect(x + ox, y, w, 12);
+  ctx.fillStyle = '#ffe040'; ctx.fillRect(x + ox + 1, y + 1, Math.max(1, w - 2), 3);
   ctx.fillStyle = '#da0'; ctx.fillRect(x + ox, y + 10, w, 2);
+  if (w > 3) {
+    ctx.fillStyle = '#fff'; ctx.fillRect(x + ox + 1, y + 2, 1, 2);
+  }
 }
 
 // ── input handling ──────────────────────────────────────────────
-function setInput(g: { input: Input[]; turnIndex: number }, key: string, down: boolean): void {
+function keyMatch(pressed: string, bound: string): boolean {
+  if (pressed === bound) return true;
+  if (pressed.toLowerCase() === bound.toLowerCase()) return true;
+  return false;
+}
+function setInput(g: { input: Input[]; turnIndex: number }, key: string, down: boolean, kb: KeyBindings): void {
   const p1 = g.input[0] ?? (g.input[0] = { left: false, right: false, up: false, down: false, jump: false, run: false });
   const p2 = g.input[1] ?? (g.input[1] = { left: false, right: false, up: false, down: false, jump: false, run: false });
+  // P1 — custom bindings
+  if (keyMatch(key, kb.left)) { p1.left = down; return; }
+  if (keyMatch(key, kb.right)) { p1.right = down; return; }
+  if (keyMatch(key, kb.up)) { p1.up = down; return; }
+  if (keyMatch(key, kb.down)) { p1.down = down; return; }
+  if (keyMatch(key, kb.jump)) { p1.jump = down; return; }
+  if (keyMatch(key, kb.run)) { p1.run = down; return; }
+  // P2 (local co-op) — fixed keys
   switch (key) {
-    case 'ArrowLeft': case 'a': case 'A': p1.left = down; break;
-    case 'ArrowRight': case 'd': case 'D': p1.right = down; break;
-    case 'ArrowUp': case 'w': case 'W': p1.up = down; break;
-    case 'ArrowDown': case 's': case 'S': p1.down = down; break;
-    case ' ': case 'z': case 'Z': p1.jump = down; break;
-    case 'x': case 'X': case 'Shift': p1.run = down; break;
-    // P2 (local co-op)
     case 'j': case 'J': p2.left = down; break;
     case 'l': case 'L': p2.right = down; break;
     case 'i': case 'I': p2.up = down; p2.jump = down; break;
@@ -630,11 +841,13 @@ function setInput(g: { input: Input[]; turnIndex: number }, key: string, down: b
 }
 
 // ── main component ──────────────────────────────────────────────
-export function RaccoonBanditsRun({ mode, levelIdx, onFinish, netSync, remoteName }: Controls) {
+export function RaccoonBanditsRun({ mode, levelIdx, onFinish, netSync, remoteName, keyBindings }: Controls) {
+  const kb = keyBindings ?? DEFAULT_KEYS;
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const fs = useFullscreen<HTMLDivElement>();
   const gRef = useRef<GameState | null>(null);
   const musicRef = useRef<MusicEngine | null>(null);
+  const spritesRef = useRef<SpriteCache | null>(null);
   const [musicOn, setMusicOn] = useState(true);
   const timeRef = useRef(0);
 
@@ -690,8 +903,11 @@ export function RaccoonBanditsRun({ mode, levelIdx, onFinish, netSync, remoteNam
     let lastTime = 0;
     let syncTimer = 0;
 
-    const keyDown = (e: KeyboardEvent) => { if (gRef.current) setInput(gRef.current, e.key, true); };
-    const keyUp = (e: KeyboardEvent) => { if (gRef.current) setInput(gRef.current, e.key, false); };
+    if (!spritesRef.current) spritesRef.current = buildSpriteCache();
+    const sprites = spritesRef.current;
+
+    const keyDown = (e: KeyboardEvent) => { if (gRef.current) setInput(gRef.current, e.key, true, kb); };
+    const keyUp = (e: KeyboardEvent) => { if (gRef.current) setInput(gRef.current, e.key, false, kb); };
     window.addEventListener('keydown', keyDown);
     window.addEventListener('keyup', keyUp);
 
@@ -892,13 +1108,15 @@ export function RaccoonBanditsRun({ mode, levelIdx, onFinish, netSync, remoteNam
           continue;
         }
         if (e.kind === 'item') {
-          const sp = getItemSprite(e.subKind as string);
-          drawSprite(ctx, sp, ex, ey);
+          blitSprite(ctx, sprites.item(e.subKind as string), ex, ey);
           continue;
         }
         // enemy
-        const sp = getEnemySprite(e.subKind as string);
-        drawSprite(ctx, sp, ex, ey, e.facing === 'right');
+        const sk = e.subKind as string;
+        const ecv = sk.startsWith('boss_') ? sprites.boss(sk)
+          : (sk === 'snowball' || sk === 'coconut') ? sprites.projectile(sk === 'snowball' ? '#dde8f0' : '#a07040')
+          : sprites.enemy(sk);
+        blitSprite(ctx, ecv, ex, ey, e.facing === 'right');
       }
 
       // remote player (network co-op)
@@ -906,12 +1124,11 @@ export function RaccoonBanditsRun({ mode, levelIdx, onFinish, netSync, remoteNam
         const rp = g.remotePlayer;
         const rx = rp.x - g.camX;
         const isBig = rp.power !== 'small';
-        const sp = isBig ? makeRaccoonBig(PLAYER_COLORS[1]) : makeRaccoonSmall(PLAYER_COLORS[1]);
-        // flash when invincible-ish
+        const rFrame = walkFrame(timeRef.current, rp.vx ?? 0, true, 0);
+        const rcv = sprites.raccoon(PLAYER_COLORS[1], isBig, rFrame);
         ctx.globalAlpha = 0.8;
-        drawSprite(ctx, sp, rx, rp.y, rp.facing === 'right');
+        blitSprite(ctx, rcv, rx, rp.y, rp.facing === 'right');
         ctx.globalAlpha = 1;
-        // name tag
         ctx.fillStyle = '#fff'; ctx.font = '6px monospace';
         ctx.fillText(remoteName ?? 'Player 2', rx - 4, rp.y - 4);
       }
@@ -924,32 +1141,35 @@ export function RaccoonBanditsRun({ mode, levelIdx, onFinish, netSync, remoteNam
         const py = p.y;
         const color = PLAYER_COLORS[i % PLAYER_COLORS.length];
         const isBig = p.power !== 'small';
-        const sp = isBig ? makeRaccoonBig(color) : makeRaccoonSmall(color);
+        const pFrame = walkFrame(timeRef.current, p.vx, p.onGround, p.vy);
+        const pcv = sprites.raccoon(color, isBig, pFrame);
 
-        // invincibility flash
         if (p.invTimer > 0 && Math.floor(p.invTimer * 10) % 2 === 0) {
           ctx.globalAlpha = 0.4;
         }
-        // star power rainbow
         if (p.starTimer > 0) {
           ctx.globalAlpha = 0.7 + Math.sin(timeRef.current * 10) * 0.3;
         }
 
-        drawSprite(ctx, sp, px, py, p.facing === 'right');
+        blitSprite(ctx, pcv, px, py, p.facing === 'right');
         ctx.globalAlpha = 1;
 
-        // goggles / tail indicator
+        // goggles overlay
         if (p.power === 'laser') {
           ctx.fillStyle = '#f80';
-          ctx.fillRect(px + 2, py + 2, 4, 2);
-          ctx.fillRect(px + 8, py + 2, 4, 2);
+          const gx = p.facing === 'right' ? px + 2 : px + 2;
+          ctx.fillRect(gx, py + 2, 3, 2);
+          ctx.fillRect(gx + 5, py + 2, 3, 2);
+          ctx.fillStyle = '#4cf';
+          ctx.fillRect(gx + 0.5, py + 2.5, 2, 1);
+          ctx.fillRect(gx + 5.5, py + 2.5, 2, 1);
         }
         if (p.power === 'tail' && p.tailFloating) {
-          ctx.fillStyle = '#999';
-          ctx.fillRect(px + (p.facing === 'right' ? -4 : p.w), py + p.h - 6, 6, 4);
+          ctx.fillStyle = '#6a6';
+          const tx = p.facing === 'right' ? px + pcv.width : px - 4;
+          ctx.fillRect(tx, py + pcv.height - 6, 5, 3);
         }
 
-        // player name label (co-op)
         if (g.players.length > 1 || g.mode === 'netcoop') {
           ctx.fillStyle = color; ctx.font = '6px monospace';
           ctx.fillText(PLAYER_NAMES[i] ?? `P${i + 1}`, px - 2, py - 4);
@@ -1016,7 +1236,7 @@ export function RaccoonBanditsRun({ mode, levelIdx, onFinish, netSync, remoteNam
       window.removeEventListener('keyup', keyUp);
       musicRef.current?.stop();
     };
-  }, [initLevel, levelIdx, onFinish, musicOn, mode, netSync, remoteName]);
+  }, [initLevel, levelIdx, onFinish, musicOn, mode, netSync, remoteName, kb]);
 
   // touch controls
   const handleTouch = useCallback((btn: string, down: boolean) => {
