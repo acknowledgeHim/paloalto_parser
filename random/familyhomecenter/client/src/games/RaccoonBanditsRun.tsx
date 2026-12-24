@@ -15,7 +15,11 @@ import {
 } from './raccoonLogic.js';
 import { MusicEngine, worldTrackIndex, BOSS_TRACK } from './raccoonMusic.js';
 import type { GameSync, NetPlayerState } from './raccoonNet.js';
-import { buildSpriteCache, walkFrame, type SpriteCache } from './raccoonSprites.js';
+import { drawRaccoonSprite, drawEnemySprite, drawItemSprite, walkFrame } from './raccoonSprites.js';
+
+const RS = 3; // render scale — canvas pixels per game unit
+const CW = VW * RS;
+const CH = VH * RS;
 
 // ── types ───────────────────────────────────────────────────────
 type Sprite = string[][];
@@ -847,7 +851,6 @@ export function RaccoonBanditsRun({ mode, levelIdx, onFinish, netSync, remoteNam
   const fs = useFullscreen<HTMLDivElement>();
   const gRef = useRef<GameState | null>(null);
   const musicRef = useRef<MusicEngine | null>(null);
-  const spritesRef = useRef<SpriteCache | null>(null);
   const [musicOn, setMusicOn] = useState(true);
   const timeRef = useRef(0);
 
@@ -902,9 +905,6 @@ export function RaccoonBanditsRun({ mode, levelIdx, onFinish, netSync, remoteNam
     let raf = 0;
     let lastTime = 0;
     let syncTimer = 0;
-
-    if (!spritesRef.current) spritesRef.current = buildSpriteCache();
-    const sprites = spritesRef.current;
 
     const keyDown = (e: KeyboardEvent) => { if (gRef.current) setInput(gRef.current, e.key, true, kb); };
     const keyUp = (e: KeyboardEvent) => { if (gRef.current) setInput(gRef.current, e.key, false, kb); };
@@ -1063,7 +1063,7 @@ export function RaccoonBanditsRun({ mode, levelIdx, onFinish, netSync, remoteNam
       }
 
       // ── render ──
-      ctx.imageSmoothingEnabled = false;
+      ctx.imageSmoothingEnabled = true;
       const bg = BG_THEMES[g.level.def.bg] ?? BG_THEMES.suburb;
       const th = TILE_THEMES[g.level.def.bg] ?? TILE_THEMES.suburb;
 
@@ -1071,6 +1071,7 @@ export function RaccoonBanditsRun({ mode, levelIdx, onFinish, netSync, remoteNam
       const shakeY = g.screenShake > 0 ? (Math.random() - 0.5) * 4 : 0;
 
       ctx.save();
+      ctx.scale(RS, RS);
       ctx.translate(shakeX, shakeY);
 
       // background
@@ -1108,15 +1109,11 @@ export function RaccoonBanditsRun({ mode, levelIdx, onFinish, netSync, remoteNam
           continue;
         }
         if (e.kind === 'item') {
-          blitSprite(ctx, sprites.item(e.subKind as string), ex, ey);
+          drawItemSprite(ctx, ex, ey, e.w, e.h, e.subKind as string);
           continue;
         }
         // enemy
-        const sk = e.subKind as string;
-        const ecv = sk.startsWith('boss_') ? sprites.boss(sk)
-          : (sk === 'snowball' || sk === 'coconut') ? sprites.projectile(sk === 'snowball' ? '#dde8f0' : '#a07040')
-          : sprites.enemy(sk);
-        blitSprite(ctx, ecv, ex, ey, e.facing === 'right');
+        drawEnemySprite(ctx, ex, ey, e.w, e.h, e.subKind as string, e.facing === 'right');
       }
 
       // remote player (network co-op)
@@ -1124,10 +1121,10 @@ export function RaccoonBanditsRun({ mode, levelIdx, onFinish, netSync, remoteNam
         const rp = g.remotePlayer;
         const rx = rp.x - g.camX;
         const isBig = rp.power !== 'small';
+        const rh = isBig ? PH_BIG : PH_SMALL;
         const rFrame = walkFrame(timeRef.current, rp.vx ?? 0, true, 0);
-        const rcv = sprites.raccoon(PLAYER_COLORS[1], isBig, rFrame);
         ctx.globalAlpha = 0.8;
-        blitSprite(ctx, rcv, rx, rp.y, rp.facing === 'right');
+        drawRaccoonSprite(ctx, rx, rp.y, PW, rh, PLAYER_COLORS[1], rFrame, rp.facing === 'right');
         ctx.globalAlpha = 1;
         ctx.fillStyle = '#fff'; ctx.font = '6px monospace';
         ctx.fillText(remoteName ?? 'Player 2', rx - 4, rp.y - 4);
@@ -1141,8 +1138,8 @@ export function RaccoonBanditsRun({ mode, levelIdx, onFinish, netSync, remoteNam
         const py = p.y;
         const color = PLAYER_COLORS[i % PLAYER_COLORS.length];
         const isBig = p.power !== 'small';
+        const ph = isBig ? PH_BIG : PH_SMALL;
         const pFrame = walkFrame(timeRef.current, p.vx, p.onGround, p.vy);
-        const pcv = sprites.raccoon(color, isBig, pFrame);
 
         if (p.invTimer > 0 && Math.floor(p.invTimer * 10) % 2 === 0) {
           ctx.globalAlpha = 0.4;
@@ -1151,23 +1148,22 @@ export function RaccoonBanditsRun({ mode, levelIdx, onFinish, netSync, remoteNam
           ctx.globalAlpha = 0.7 + Math.sin(timeRef.current * 10) * 0.3;
         }
 
-        blitSprite(ctx, pcv, px, py, p.facing === 'right');
+        drawRaccoonSprite(ctx, px, py, PW, ph, color, pFrame, p.facing === 'right');
         ctx.globalAlpha = 1;
 
         // goggles overlay
         if (p.power === 'laser') {
           ctx.fillStyle = '#f80';
-          const gx = p.facing === 'right' ? px + 2 : px + 2;
-          ctx.fillRect(gx, py + 2, 3, 2);
-          ctx.fillRect(gx + 5, py + 2, 3, 2);
+          ctx.fillRect(px + 2, py + 2, 3, 2);
+          ctx.fillRect(px + 7, py + 2, 3, 2);
           ctx.fillStyle = '#4cf';
-          ctx.fillRect(gx + 0.5, py + 2.5, 2, 1);
-          ctx.fillRect(gx + 5.5, py + 2.5, 2, 1);
+          ctx.fillRect(px + 2.5, py + 2.3, 2, 1.4);
+          ctx.fillRect(px + 7.5, py + 2.3, 2, 1.4);
         }
         if (p.power === 'tail' && p.tailFloating) {
           ctx.fillStyle = '#6a6';
-          const tx = p.facing === 'right' ? px + pcv.width : px - 4;
-          ctx.fillRect(tx, py + pcv.height - 6, 5, 3);
+          const tx = p.facing === 'right' ? px + PW : px - 4;
+          ctx.fillRect(tx, py + ph - 6, 5, 3);
         }
 
         if (g.players.length > 1 || g.mode === 'netcoop') {
@@ -1260,12 +1256,20 @@ export function RaccoonBanditsRun({ mode, levelIdx, onFinish, netSync, remoteNam
   });
 
   return (
-    <div ref={fs.ref} style={{ position: 'relative', width: '100%', maxWidth: 640, margin: '0 auto', touchAction: 'none' }}>
+    <div ref={fs.ref} style={{
+      position: 'relative', width: '100%', maxWidth: fs.full ? '100%' : 640, margin: '0 auto', touchAction: 'none',
+      ...(fs.full ? { display: 'flex', flexDirection: 'column' as const, alignItems: 'center', justifyContent: 'center', height: '100%', background: '#000' } : {}),
+    }}>
       <canvas
         ref={canvasRef}
-        width={VW}
-        height={VH}
-        style={{ width: '100%', imageRendering: 'pixelated', border: '2px solid #333', borderRadius: 4, display: 'block' }}
+        width={CW}
+        height={CH}
+        style={{
+          border: fs.full ? 'none' : '2px solid #333', borderRadius: fs.full ? 0 : 4, display: 'block',
+          ...(fs.full
+            ? { width: '100%', height: '100%', objectFit: 'contain' as const }
+            : { width: '100%', aspectRatio: `${VW}/${VH}` }),
+        }}
       />
       <div style={{ position: 'absolute', top: 4, right: 4, display: 'flex', gap: 4 }}>
         <button onClick={() => setMusicOn(m => !m)} style={{ fontSize: 14, padding: '2px 6px', background: '#333', color: '#fff', border: 'none', borderRadius: 4, cursor: 'pointer' }}>

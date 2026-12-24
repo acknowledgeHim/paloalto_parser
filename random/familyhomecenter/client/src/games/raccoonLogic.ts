@@ -479,7 +479,7 @@ export function buildLevel(def: LevelDef): Level {
 }
 
 // ── multiplayer ─────────────────────────────────────────────────
-export const PLAYER_COLORS = ['#44cc44', '#cc4444', '#4488dd', '#ddaa22'];
+export const PLAYER_COLORS = ['#7a8a9a', '#a07050', '#5888b0', '#b0a060'];
 export const PLAYER_NAMES = ['Bandit', 'Rascal', 'Patches', 'Stripe'];
 
 // ── collision helpers ───────────────────────────────────────────
