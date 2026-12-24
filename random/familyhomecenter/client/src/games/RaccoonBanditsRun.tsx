@@ -2,12 +2,12 @@ import { useEffect, useRef, useCallback, useState } from 'react';
 import { FullscreenButton, useFullscreen } from '../utils/fullscreen.js';
 import {
   T, VIEW_COLS, VIEW_ROWS, VW, VH,
-  Tile, isSolid,
+  Tile, isSolid, isSlope,
   WALK_MAX, RUN_MAX,
   GRAVITY, STOMP_BOUNCE, LASER_SPEED,
   PW, PH_SMALL, PH_BIG, powerHeight,
   type Player, type Entity, type Level, type LevelDef, type Input, type Dir,
-  type PowerState, type MultiplayerMode, type EnemyKind,
+  type PowerState, type MultiplayerMode, type EnemyKind, type WarpDef,
   newPlayer, buildLevel, tileAt, stepPlayer, stepEntity,
   checkPlayerEntity, handleStomp, handleHurt, handleCollect,
   hitBlock, checkLaserEntity, spawnLaser, spawnScorePopup,
@@ -602,6 +602,34 @@ function drawTile(ctx: CanvasRenderingContext2D, tile: Tile, x: number, y: numbe
       ctx.fillRect(x + 1, y + 1, 3, 1); ctx.fillRect(x + 10, y + 4, 3, 1);
       break;
     }
+    case Tile.SLOPE_UP: {
+      ctx.beginPath();
+      ctx.moveTo(x, y + T); ctx.lineTo(x + T, y); ctx.lineTo(x + T, y + T); ctx.closePath();
+      ctx.fillStyle = theme.grassTop; ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,0.1)';
+      ctx.beginPath(); ctx.moveTo(x, y + T); ctx.lineTo(x + T, y); ctx.lineTo(x + T, y + 2); ctx.lineTo(x, y + T); ctx.fill();
+      break;
+    }
+    case Tile.SLOPE_DOWN: {
+      ctx.beginPath();
+      ctx.moveTo(x, y); ctx.lineTo(x + T, y + T); ctx.lineTo(x, y + T); ctx.closePath();
+      ctx.fillStyle = theme.grassTop; ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,0.1)';
+      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + T, y + T); ctx.lineTo(x + T - 2, y + T); ctx.lineTo(x, y + 2); ctx.fill();
+      break;
+    }
+    case Tile.WARP_PIPE_TL: case Tile.WARP_PIPE_TR: {
+      // garbage can warp — darker than normal pipe, with an arrow indicator
+      ctx.fillStyle = '#555'; ctx.fillRect(x, y, T, T);
+      ctx.fillStyle = '#666'; ctx.fillRect(x + 1, y + 2, T - 2, T - 2);
+      ctx.fillStyle = '#777'; ctx.fillRect(x + 1, y, T - 2, 2);
+      // down arrow to indicate you can enter
+      ctx.fillStyle = '#ff0';
+      ctx.beginPath();
+      ctx.moveTo(x + T / 2 - 3, y + 5); ctx.lineTo(x + T / 2 + 3, y + 5);
+      ctx.lineTo(x + T / 2, y + 10); ctx.closePath(); ctx.fill();
+      break;
+    }
   }
 }
 
@@ -931,8 +959,17 @@ export function RaccoonBanditsRun({ mode, levelIdx, onFinish, netSync, remoteNam
         for (let i = 0; i < g.players.length; i++) {
           const p = g.players[i];
           const inp = g.input[Math.min(i, g.input.length - 1)];
-          const { hitBlocks, reachedFlag } = stepPlayer(p, inp, g.level, dt);
+          const { hitBlocks, reachedFlag, warp } = stepPlayer(p, inp, g.level, dt);
           for (const [bx, by] of hitBlocks) hitBlock(bx, by, g.level, p);
+
+          // warp pipe entry
+          if (warp) {
+            p.x = warp.exitX;
+            p.y = warp.exitY - p.h;
+            p.vx = 0; p.vy = 0;
+            musicRef.current?.playTone(440, 0.15);
+            musicRef.current?.playTone(660, 0.15);
+          }
 
           // laser fire
           if (inp.run && p.power === 'laser' && Math.floor(p.frame * 4) !== Math.floor((p.frame - dt) * 4)) {
@@ -1090,6 +1127,7 @@ export function RaccoonBanditsRun({ mode, levelIdx, onFinish, netSync, remoteNam
       // entities
       for (const e of g.level.entities) {
         if (!e.alive && e.kind !== 'popup') continue;
+        if (e.held) continue; // held shells drawn with player
         const ex = e.x - g.camX;
         const ey = e.y;
         if (ex < -32 || ex > VW + 32) continue;
@@ -1148,8 +1186,26 @@ export function RaccoonBanditsRun({ mode, levelIdx, onFinish, netSync, remoteNam
           ctx.globalAlpha = 0.7 + Math.sin(timeRef.current * 10) * 0.3;
         }
 
-        drawRaccoonSprite(ctx, px, py, PW, ph, color, pFrame, p.facing === 'right');
+        // when sliding, use a different visual
+        const actualFrame = p.sliding ? 'walk2' as const : pFrame;
+        drawRaccoonSprite(ctx, px, py, PW, ph, color, actualFrame, p.facing === 'right');
         ctx.globalAlpha = 1;
+
+        // sliding sparks
+        if (p.sliding) {
+          ctx.fillStyle = '#ff0';
+          for (let si = 0; si < 3; si++) {
+            const sx = px + (p.facing === 'right' ? -2 - si * 3 : PW + 2 + si * 3);
+            ctx.fillRect(sx, py + ph - 2 + Math.random() * 2, 2, 1);
+          }
+        }
+
+        // held shell
+        if (p.holdingShell) {
+          const shx = p.holdingShell.x - g.camX;
+          const shy = p.holdingShell.y;
+          drawEnemySprite(ctx, shx, shy, p.holdingShell.w, p.holdingShell.h, 'shell', p.facing === 'right');
+        }
 
         // goggles overlay
         if (p.power === 'laser') {
