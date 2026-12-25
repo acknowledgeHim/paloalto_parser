@@ -752,35 +752,98 @@ export function drawItemSprite(c: C, gx: number, gy: number, gw: number, gh: num
   c.translate(gx, gy);
   const w = gw, h = gh;
   switch (type) {
-    case 'trash_bag':
-      c.fillStyle = '#555'; elli(c, w * 0.5, h * 0.55, w * 0.35, h * 0.3);
-      c.fillStyle = '#666'; elli(c, w * 0.5, h * 0.5, w * 0.25, h * 0.22);
-      c.fillStyle = '#777'; c.fillRect(w * 0.35, h * 0.05, w * 0.3, h * 0.25);
+    case 'pizza': {
+      // pizza slice — grow big
+      c.fillStyle = '#e8c040';
+      c.beginPath(); c.moveTo(w * 0.5, h * 0.1); c.lineTo(w * 0.1, h * 0.85); c.lineTo(w * 0.9, h * 0.85); c.closePath(); c.fill();
+      // crust
+      c.fillStyle = '#c89830';
+      c.beginPath(); c.moveTo(w * 0.1, h * 0.85); c.quadraticCurveTo(w * 0.5, h * 0.95, w * 0.9, h * 0.85); c.lineTo(w * 0.1, h * 0.85); c.closePath(); c.fill();
+      // cheese
+      c.fillStyle = '#f0d050'; elli(c, w * 0.5, h * 0.55, w * 0.25, h * 0.2);
+      // pepperoni
+      c.fillStyle = '#c03020'; circ(c, w * 0.4, h * 0.45, w * 0.07);
+      circ(c, w * 0.6, h * 0.55, w * 0.06); circ(c, w * 0.45, h * 0.68, w * 0.07);
       break;
-    case 'goggles':
-      c.fillStyle = '#ff8800'; elli(c, w * 0.5, h * 0.5, w * 0.42, h * 0.25);
-      c.fillStyle = '#44ccff'; circ(c, w * 0.32, h * 0.5, w * 0.18);
-      circ(c, w * 0.68, h * 0.5, w * 0.18);
-      c.fillStyle = '#88ddff'; circ(c, w * 0.28, h * 0.44, w * 0.08);
-      circ(c, w * 0.64, h * 0.44, w * 0.08);
+    }
+    case 'hot_dog': {
+      // hot dog — laser power
+      // bun
+      c.fillStyle = '#d8a848';
+      c.beginPath(); c.moveTo(w * 0.1, h * 0.5);
+      c.quadraticCurveTo(w * 0.1, h * 0.25, w * 0.3, h * 0.25);
+      c.lineTo(w * 0.7, h * 0.25); c.quadraticCurveTo(w * 0.9, h * 0.25, w * 0.9, h * 0.5);
+      c.quadraticCurveTo(w * 0.9, h * 0.75, w * 0.7, h * 0.75);
+      c.lineTo(w * 0.3, h * 0.75); c.quadraticCurveTo(w * 0.1, h * 0.75, w * 0.1, h * 0.5);
+      c.closePath(); c.fill();
+      // sausage poking out
+      c.fillStyle = '#c06040'; elli(c, w * 0.5, h * 0.5, w * 0.42, h * 0.15);
+      c.fillStyle = '#d87050'; elli(c, w * 0.5, h * 0.47, w * 0.38, h * 0.08);
+      // mustard zigzag
+      c.strokeStyle = '#f0d020'; c.lineWidth = w * 0.04;
+      c.beginPath(); c.moveTo(w * 0.2, h * 0.48);
+      for (let i = 0; i < 5; i++) c.lineTo(w * (0.25 + i * 0.12), h * (i % 2 === 0 ? 0.42 : 0.54));
+      c.stroke();
       break;
-    case 'mask':
-      c.fillStyle = '#fff'; circ(c, w * 0.5, h * 0.5, w * 0.38);
-      c.fillStyle = '#eee'; circ(c, w * 0.5, h * 0.55, w * 0.28);
-      c.fillStyle = '#111'; circ(c, w * 0.38, h * 0.42, w * 0.06); circ(c, w * 0.62, h * 0.42, w * 0.06);
-      c.fillStyle = '#d44'; circ(c, w * 0.5, h * 0.58, w * 0.04);
+    }
+    case 'cake': {
+      // cake slice — invincibility
+      c.fillStyle = '#f0a0b0'; c.fillRect(w * 0.15, h * 0.3, w * 0.7, h * 0.5);
+      // layers
+      c.fillStyle = '#fff'; c.fillRect(w * 0.15, h * 0.45, w * 0.7, h * 0.04);
+      c.fillRect(w * 0.15, h * 0.6, w * 0.7, h * 0.04);
+      // frosting on top
+      c.fillStyle = '#fff';
+      c.beginPath(); c.moveTo(w * 0.1, h * 0.3);
+      c.quadraticCurveTo(w * 0.25, h * 0.2, w * 0.35, h * 0.3);
+      c.quadraticCurveTo(w * 0.5, h * 0.18, w * 0.65, h * 0.3);
+      c.quadraticCurveTo(w * 0.75, h * 0.2, w * 0.9, h * 0.3);
+      c.lineTo(w * 0.1, h * 0.3); c.closePath(); c.fill();
+      // cherry on top
+      c.fillStyle = '#e03030'; circ(c, w * 0.5, h * 0.18, w * 0.08);
+      c.fillStyle = '#ff5050'; circ(c, w * 0.48, h * 0.15, w * 0.03);
+      // cherry stem
+      c.strokeStyle = '#2a8a2a'; c.lineWidth = w * 0.02;
+      c.beginPath(); c.moveTo(w * 0.5, h * 0.12); c.quadraticCurveTo(w * 0.55, h * 0.05, w * 0.58, h * 0.08); c.stroke();
       break;
-    case 'tail_leaf':
-      c.fillStyle = '#228822'; elli(c, w * 0.5, h * 0.5, w * 0.38, h * 0.32);
-      c.fillStyle = '#44aa44'; elli(c, w * 0.45, h * 0.45, w * 0.28, h * 0.22);
-      c.strokeStyle = '#116611'; c.lineWidth = w * 0.03;
-      c.beginPath(); c.moveTo(w * 0.2, h * 0.7); c.quadraticCurveTo(w * 0.5, h * 0.4, w * 0.8, h * 0.15); c.stroke();
+    }
+    case 'taco': {
+      // taco — tail power
+      c.fillStyle = '#d8a040';
+      c.beginPath(); c.moveTo(w * 0.1, h * 0.75);
+      c.quadraticCurveTo(w * 0.5, h * 0.1, w * 0.9, h * 0.75);
+      c.closePath(); c.fill();
+      // shell edge
+      c.strokeStyle = '#b88030'; c.lineWidth = w * 0.03;
+      c.beginPath(); c.moveTo(w * 0.1, h * 0.75);
+      c.quadraticCurveTo(w * 0.5, h * 0.1, w * 0.9, h * 0.75); c.stroke();
+      // fillings — lettuce
+      c.fillStyle = '#44aa44';
+      c.beginPath(); c.moveTo(w * 0.2, h * 0.6);
+      c.quadraticCurveTo(w * 0.3, h * 0.45, w * 0.4, h * 0.55);
+      c.quadraticCurveTo(w * 0.5, h * 0.4, w * 0.6, h * 0.55);
+      c.quadraticCurveTo(w * 0.7, h * 0.45, w * 0.8, h * 0.6);
+      c.lineTo(w * 0.8, h * 0.7); c.lineTo(w * 0.2, h * 0.7); c.closePath(); c.fill();
+      // meat
+      c.fillStyle = '#b06040'; elli(c, w * 0.5, h * 0.62, w * 0.25, h * 0.08);
+      // cheese
+      c.fillStyle = '#f0d040'; elli(c, w * 0.45, h * 0.55, w * 0.15, h * 0.06);
+      // tomato bits
+      c.fillStyle = '#e04040'; circ(c, w * 0.38, h * 0.5, w * 0.04); circ(c, w * 0.6, h * 0.52, w * 0.035);
       break;
-    case 'oneup':
-      c.fillStyle = '#44ff44'; circ(c, w * 0.5, h * 0.5, w * 0.38);
-      c.fillStyle = '#88ff88'; circ(c, w * 0.42, h * 0.4, w * 0.18);
-      c.fillStyle = '#fff'; c.font = `bold ${w * 0.4}px sans-serif`; c.fillText('1UP', w * 0.12, h * 0.65);
+    }
+    case 'oneup': {
+      // 1UP apple
+      c.fillStyle = '#44dd44'; circ(c, w * 0.5, h * 0.55, w * 0.35);
+      c.fillStyle = '#66ff66'; circ(c, w * 0.42, h * 0.45, w * 0.15);
+      // stem
+      c.fillStyle = '#885522'; c.fillRect(w * 0.47, h * 0.12, w * 0.06, h * 0.2);
+      // leaf
+      c.fillStyle = '#228822'; elli(c, w * 0.6, h * 0.18, w * 0.1, h * 0.06);
+      // 1UP text
+      c.fillStyle = '#fff'; c.font = `bold ${w * 0.3}px sans-serif`; c.fillText('1UP', w * 0.18, h * 0.65);
       break;
+    }
     default:
       c.fillStyle = '#888'; circ(c, w * 0.5, h * 0.5, w * 0.38);
       c.fillStyle = '#aaa'; circ(c, w * 0.42, h * 0.4, w * 0.18);

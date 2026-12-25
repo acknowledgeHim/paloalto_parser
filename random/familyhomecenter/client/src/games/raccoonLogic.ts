@@ -35,14 +35,14 @@ export function isPlatform(t: Tile): boolean {
 }
 
 // ── physics constants ───────────────────────────────────────────
-export const WALK_MAX = 5.5;
-export const RUN_MAX = 9.5;
-export const GRAVITY = 30;
-export const JUMP_V0 = 14.5;
+export const WALK_MAX = 4.0;
+export const RUN_MAX = 7.0;
+export const GRAVITY = 28;
+export const JUMP_V0 = 13.5;
 const JUMP_CUT = 5.5;
-const GROUND_ACCEL = 18;
+const GROUND_ACCEL = 14;
 const GROUND_DECEL = 14;
-const AIR_ACCEL = 12;
+const AIR_ACCEL = 9;
 const SKID_DECEL = 24;
 const FALL_MAX = 18;
 export const STOMP_BOUNCE = 11;
@@ -63,7 +63,7 @@ export function powerHeight(ps: PowerState): number {
 export type Dir = 'left' | 'right';
 export type PowerState = 'small' | 'big' | 'laser' | 'tail' | 'invincible';
 export type MultiplayerMode = 'single' | 'turns' | 'coop' | 'netcoop';
-export type ItemKind = 'trash_bag' | 'goggles' | 'mask' | 'tail_leaf' | 'oneup';
+export type ItemKind = 'pizza' | 'hot_dog' | 'cake' | 'taco' | 'oneup';
 export type EnemyKind =
   'rat' | 'cat' | 'possum' | 'crow' | 'snake' | 'bat' | 'crab' |
   'scorpion' | 'yeti' | 'monkey' | 'fish' | 'eagle' | 'turtle' | 'shell' |
@@ -133,7 +133,7 @@ export function newPlayer(spawnX: number, spawnY: number, _idx: number): Player 
     power: 'small', prevPower: 'small',
     onGround: false, ducking: false,
     invTimer: 0, hurtTimer: 0, starTimer: 0,
-    dead: false, lives: _difficulty === 'easy' ? 5 : _difficulty === 'hard' ? 2 : 3, coins: 0, score: 0,
+    dead: false, lives: _difficulty === 'easy' ? 7 : _difficulty === 'hard' ? 2 : 4, coins: 0, score: 0,
     tailFloating: false, frame: 0,
     onIce: false, inWater: false,
     sliding: false, onSlope: null,
@@ -362,9 +362,9 @@ function generateLevel(worldIdx: number, levelIdx: number): BuildResult {
   const diff = worldIdx * 0.5 + levelIdx * 0.4;
   const isBoss = levelIdx === 7;
 
-  // difficulty multipliers: easy = fewer enemies + more coins, hard = more enemies + fewer coins
-  const dm = _difficulty === 'easy' ? 0.5 : _difficulty === 'hard' ? 1.5 : 1.0;
-  const coinMul = _difficulty === 'easy' ? 1.4 : _difficulty === 'hard' ? 0.6 : 1.0;
+  // difficulty multipliers: easy = very few enemies + lots of coins, medium = moderate, hard = lots of enemies + fewer coins
+  const dm = _difficulty === 'easy' ? 0.3 : _difficulty === 'hard' ? 1.5 : 0.7;
+  const coinMul = _difficulty === 'easy' ? 1.8 : _difficulty === 'hard' ? 0.6 : 1.2;
 
   const W = isBoss ? 110 : 180 + Math.floor(rand() * 60);
   const grid = emptyGrid(W, LEVEL_ROWS);
@@ -1015,7 +1015,21 @@ export function stepEntity(e: Entity, level: Level, players: Player[], dt: numbe
   if (e.kind === 'popup') { e.y += e.vy * dt; e.timer -= dt * 2; if (e.timer <= 0) e.alive = false; return; }
   if (e.kind === 'laser') { e.x += e.vx * dt; e.timer -= dt * 2; if (e.timer <= 0 || e.x < 0 || e.x > level.cols * T) e.alive = false; return; }
   if (e.kind === 'coin') return;
-  if (e.kind === 'item') { e.vy += GRAVITY * T * dt; resolveX(e, level, dt); resolveY(e, level, dt); if (e.y > level.rows * T) e.alive = false; return; }
+  if (e.kind === 'item') {
+    e.vy += GRAVITY * T * dt;
+    const prevX = e.x;
+    resolveX(e, level, dt);
+    if (e.x === prevX && e.vx !== 0) e.vx = -e.vx;
+    // also bounce off pipe/garbage can tiles
+    const wallTx = Math.floor((e.vx > 0 ? e.x + e.w + 1 : e.x - 1) / T);
+    const wallTy = Math.floor((e.y + e.h / 2) / T);
+    const wt = tileAt(level, wallTx, wallTy);
+    if (wt === Tile.PIPE_TL || wt === Tile.PIPE_TR || wt === Tile.PIPE_L || wt === Tile.PIPE_R ||
+        wt === Tile.WARP_PIPE_TL || wt === Tile.WARP_PIPE_TR) e.vx = -e.vx;
+    resolveY(e, level, dt);
+    if (e.y > level.rows * T) e.alive = false;
+    return;
+  }
 
   const sk = e.subKind as EnemyKind;
   const nearP = players.reduce<Player | null>((best, p) => {
@@ -1267,10 +1281,10 @@ export function handleCollect(p: Player, e: Entity, _level: Level, input?: Input
   if (e.kind === 'item') {
     e.alive = false;
     switch (e.subKind as ItemKind) {
-      case 'trash_bag': if (p.power === 'small') { p.power = 'big'; p.h = PH_BIG; p.y -= (PH_BIG - PH_SMALL); } return 200;
-      case 'goggles': p.power = 'laser'; p.h = PH_BIG; p.y -= Math.max(0, PH_BIG - p.h); return 300;
-      case 'mask': p.power = 'invincible'; p.starTimer = INVINCIBILITY_TIME; p.h = PH_BIG; p.y -= Math.max(0, PH_BIG - p.h); return 500;
-      case 'tail_leaf': p.power = 'tail'; p.h = PH_BIG; p.y -= Math.max(0, PH_BIG - p.h); return 300;
+      case 'pizza': if (p.power === 'small') { p.power = 'big'; p.h = PH_BIG; p.y -= (PH_BIG - PH_SMALL); } return 200;
+      case 'hot_dog': p.power = 'laser'; p.h = PH_BIG; p.y -= Math.max(0, PH_BIG - p.h); return 300;
+      case 'cake': p.power = 'invincible'; p.starTimer = INVINCIBILITY_TIME; p.h = PH_BIG; p.y -= Math.max(0, PH_BIG - p.h); return 500;
+      case 'taco': p.power = 'tail'; p.h = PH_BIG; p.y -= Math.max(0, PH_BIG - p.h); return 300;
       case 'oneup': p.lives++; return 0;
     }
   }
@@ -1290,8 +1304,8 @@ export function hitBlock(tx: number, ty: number, level: Level, p: Player): void 
     } else if (roll < 0.8) {
       // powerup from ? block
       let ik: ItemKind;
-      if (p.power === 'small') ik = 'trash_bag';
-      else ik = Math.random() < 0.5 ? 'goggles' : 'tail_leaf';
+      if (p.power === 'small') ik = 'pizza';
+      else ik = Math.random() < 0.5 ? 'hot_dog' : 'taco';
       level.entities.push(spawnItem(ik, tx * T, ty * T));
     } else {
       // enemy surprise from ? block
@@ -1303,9 +1317,9 @@ export function hitBlock(tx: number, ty: number, level: Level, p: Player): void 
   } else if (t === Tile.POWERUP_BOX) {
     level.tiles[ty][tx] = Tile.SPENT_BOX;
     let ik: ItemKind;
-    if (p.power === 'small') ik = 'trash_bag';
-    else if (p.power === 'big') ik = Math.random() < 0.5 ? 'goggles' : 'tail_leaf';
-    else ik = Math.random() < 0.3 ? 'mask' : Math.random() < 0.5 ? 'goggles' : 'tail_leaf';
+    if (p.power === 'small') ik = 'pizza';
+    else if (p.power === 'big') ik = Math.random() < 0.5 ? 'hot_dog' : 'taco';
+    else ik = Math.random() < 0.3 ? 'cake' : Math.random() < 0.5 ? 'hot_dog' : 'taco';
     level.entities.push(spawnItem(ik, tx * T, ty * T));
   } else if (t === Tile.BRICK) {
     if (p.power !== 'small') level.tiles[ty][tx] = Tile.AIR;
