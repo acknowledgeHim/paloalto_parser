@@ -199,7 +199,7 @@ export function drawRaccoonSprite(
 
 export function drawEnemySprite(
   c: C, gx: number, gy: number, ew: number, eh: number,
-  subKind: string, flip: boolean, frame = 0,
+  subKind: string, flip: boolean, frame = 0, vy = 0,
 ) {
   c.save();
   if (flip) {
@@ -212,7 +212,7 @@ export function drawEnemySprite(
 
   switch (subKind) {
     case 'rat': drawRat(c, w, h); break;
-    case 'cat': drawCat(c, w, h); break;
+    case 'cat': drawCat(c, w, h, vy !== 0); break;
     case 'possum': drawPossum(c, w, h); break;
     case 'crow': drawCrow(c, w, h); break;
     case 'snake': drawSnake(c, w, h); break;
@@ -277,48 +277,76 @@ function drawRat(c: C, w: number, h: number) {
   elli(c, w * 0.6, h * 0.78, w * 0.07, h * 0.04);
 }
 
-function drawCat(c: C, w: number, h: number) {
+function drawCat(c: C, w: number, h: number, jumping: boolean) {
   const cx = w * 0.5, cy = h * 0.55;
-  // body
-  c.fillStyle = '#d88040';
-  elli(c, cx, cy, w * 0.35, h * 0.25);
-  // stripes
-  c.fillStyle = '#b06028';
-  for (let i = 0; i < 3; i++) c.fillRect(w * 0.25 + i * w * 0.15, h * 0.38, w * 0.06, h * 0.2);
-  // head
-  c.fillStyle = '#d88040';
-  circ(c, cx, h * 0.3, w * 0.25);
-  // ears
-  c.fillStyle = '#d88040';
-  tri(c, w * 0.28, h * 0.2, w * 0.22, h * 0.02, w * 0.38, h * 0.1);
-  tri(c, w * 0.72, h * 0.2, w * 0.78, h * 0.02, w * 0.62, h * 0.1);
-  c.fillStyle = '#eaa';
-  tri(c, w * 0.3, h * 0.2, w * 0.24, h * 0.06, w * 0.37, h * 0.12);
-  tri(c, w * 0.7, h * 0.2, w * 0.76, h * 0.06, w * 0.63, h * 0.12);
-  // eyes
-  c.fillStyle = '#8f8';
-  elli(c, w * 0.4, h * 0.28, w * 0.07, h * 0.08);
-  elli(c, w * 0.6, h * 0.28, w * 0.07, h * 0.08);
-  c.fillStyle = '#111';
-  elli(c, w * 0.4, h * 0.28, w * 0.025, h * 0.07);
-  elli(c, w * 0.6, h * 0.28, w * 0.025, h * 0.07);
-  // nose + whiskers
-  c.fillStyle = '#d88';
-  tri(c, w * 0.47, h * 0.35, w * 0.53, h * 0.35, w * 0.5, h * 0.38);
-  c.strokeStyle = '#ccc';
-  c.lineWidth = w * 0.015;
-  c.beginPath();
-  c.moveTo(w * 0.3, h * 0.34); c.lineTo(w * 0.05, h * 0.3);
-  c.moveTo(w * 0.3, h * 0.37); c.lineTo(w * 0.05, h * 0.4);
-  c.moveTo(w * 0.7, h * 0.34); c.lineTo(w * 0.95, h * 0.3);
-  c.moveTo(w * 0.7, h * 0.37); c.lineTo(w * 0.95, h * 0.4);
-  c.stroke();
-  // feet + tail
-  c.fillStyle = '#b06028';
-  elli(c, w * 0.32, h * 0.82, w * 0.08, h * 0.05);
-  elli(c, w * 0.68, h * 0.82, w * 0.08, h * 0.05);
-  c.strokeStyle = '#d88040'; c.lineWidth = w * 0.06; c.lineCap = 'round';
-  c.beginPath(); c.moveTo(w * 0.82, h * 0.6); c.quadraticCurveTo(w, h * 0.35, w * 0.9, h * 0.2); c.stroke();
+  if (jumping) {
+    // DANGER STATE: puffed up, red-tinted, claws out, fur spiked
+    // puffed body (bigger)
+    c.fillStyle = '#e06030';
+    elli(c, cx, cy, w * 0.42, h * 0.3);
+    // fur spikes around body
+    c.fillStyle = '#c04020';
+    for (let a = 0; a < 8; a++) {
+      const angle = (a / 8) * Math.PI * 2;
+      const sx = cx + Math.cos(angle) * w * 0.38;
+      const sy = cy + Math.sin(angle) * h * 0.26;
+      tri(c, sx, sy, sx + Math.cos(angle) * w * 0.12, sy + Math.sin(angle) * h * 0.1,
+          sx + Math.cos(angle + 0.5) * w * 0.06, sy + Math.sin(angle + 0.5) * h * 0.06);
+    }
+    // angry head
+    c.fillStyle = '#e06030'; circ(c, cx, h * 0.28, w * 0.27);
+    // pointy ears
+    c.fillStyle = '#e06030';
+    tri(c, w * 0.26, h * 0.18, w * 0.18, h * -0.02, w * 0.38, h * 0.08);
+    tri(c, w * 0.74, h * 0.18, w * 0.82, h * -0.02, w * 0.62, h * 0.08);
+    c.fillStyle = '#f44';
+    tri(c, w * 0.28, h * 0.18, w * 0.22, h * 0.04, w * 0.36, h * 0.1);
+    tri(c, w * 0.72, h * 0.18, w * 0.78, h * 0.04, w * 0.64, h * 0.1);
+    // angry eyes — wide, red
+    c.fillStyle = '#ff0'; elli(c, w * 0.38, h * 0.26, w * 0.09, h * 0.09);
+    elli(c, w * 0.62, h * 0.26, w * 0.09, h * 0.09);
+    c.fillStyle = '#f00'; elli(c, w * 0.38, h * 0.26, w * 0.04, h * 0.08);
+    elli(c, w * 0.62, h * 0.26, w * 0.04, h * 0.08);
+    // angry eyebrows
+    c.strokeStyle = '#811'; c.lineWidth = w * 0.04;
+    c.beginPath(); c.moveTo(w * 0.28, h * 0.2); c.lineTo(w * 0.44, h * 0.17); c.stroke();
+    c.beginPath(); c.moveTo(w * 0.72, h * 0.2); c.lineTo(w * 0.56, h * 0.17); c.stroke();
+    // open mouth with fangs
+    c.fillStyle = '#811'; elli(c, cx, h * 0.38, w * 0.1, h * 0.06);
+    c.fillStyle = '#fff'; tri(c, w * 0.44, h * 0.35, w * 0.46, h * 0.42, w * 0.48, h * 0.35);
+    tri(c, w * 0.56, h * 0.35, w * 0.54, h * 0.42, w * 0.52, h * 0.35);
+    // extended claws
+    c.strokeStyle = '#fff'; c.lineWidth = w * 0.02;
+    c.beginPath(); c.moveTo(w * 0.15, h * 0.75); c.lineTo(w * 0.08, h * 0.88); c.moveTo(w * 0.2, h * 0.75); c.lineTo(w * 0.15, h * 0.88);
+    c.moveTo(w * 0.85, h * 0.75); c.lineTo(w * 0.92, h * 0.88); c.moveTo(w * 0.8, h * 0.75); c.lineTo(w * 0.85, h * 0.88); c.stroke();
+    // puffed tail
+    c.fillStyle = '#c04020'; c.lineWidth = w * 0.08;
+    c.beginPath(); c.moveTo(w * 0.82, h * 0.55);
+    c.quadraticCurveTo(w * 1.1, h * 0.2, w * 0.95, h * 0.05); c.quadraticCurveTo(w * 0.85, h * 0.3, w * 0.78, h * 0.5); c.closePath(); c.fill();
+  } else {
+    // NORMAL STATE
+    c.fillStyle = '#d88040'; elli(c, cx, cy, w * 0.35, h * 0.25);
+    c.fillStyle = '#b06028';
+    for (let i = 0; i < 3; i++) c.fillRect(w * 0.25 + i * w * 0.15, h * 0.38, w * 0.06, h * 0.2);
+    c.fillStyle = '#d88040'; circ(c, cx, h * 0.3, w * 0.25);
+    c.fillStyle = '#d88040';
+    tri(c, w * 0.28, h * 0.2, w * 0.22, h * 0.02, w * 0.38, h * 0.1);
+    tri(c, w * 0.72, h * 0.2, w * 0.78, h * 0.02, w * 0.62, h * 0.1);
+    c.fillStyle = '#eaa';
+    tri(c, w * 0.3, h * 0.2, w * 0.24, h * 0.06, w * 0.37, h * 0.12);
+    tri(c, w * 0.7, h * 0.2, w * 0.76, h * 0.06, w * 0.63, h * 0.12);
+    c.fillStyle = '#8f8'; elli(c, w * 0.4, h * 0.28, w * 0.07, h * 0.08); elli(c, w * 0.6, h * 0.28, w * 0.07, h * 0.08);
+    c.fillStyle = '#111'; elli(c, w * 0.4, h * 0.28, w * 0.025, h * 0.07); elli(c, w * 0.6, h * 0.28, w * 0.025, h * 0.07);
+    c.fillStyle = '#d88'; tri(c, w * 0.47, h * 0.35, w * 0.53, h * 0.35, w * 0.5, h * 0.38);
+    c.strokeStyle = '#ccc'; c.lineWidth = w * 0.015;
+    c.beginPath();
+    c.moveTo(w * 0.3, h * 0.34); c.lineTo(w * 0.05, h * 0.3); c.moveTo(w * 0.3, h * 0.37); c.lineTo(w * 0.05, h * 0.4);
+    c.moveTo(w * 0.7, h * 0.34); c.lineTo(w * 0.95, h * 0.3); c.moveTo(w * 0.7, h * 0.37); c.lineTo(w * 0.95, h * 0.4);
+    c.stroke();
+    c.fillStyle = '#b06028'; elli(c, w * 0.32, h * 0.82, w * 0.08, h * 0.05); elli(c, w * 0.68, h * 0.82, w * 0.08, h * 0.05);
+    c.strokeStyle = '#d88040'; c.lineWidth = w * 0.06; c.lineCap = 'round';
+    c.beginPath(); c.moveTo(w * 0.82, h * 0.6); c.quadraticCurveTo(w, h * 0.35, w * 0.9, h * 0.2); c.stroke();
+  }
 }
 
 function drawPossum(c: C, w: number, h: number) {
@@ -494,30 +522,48 @@ function drawEagle(c: C, w: number, h: number) {
 }
 
 function drawTurtle(c: C, w: number, h: number) {
-  c.fillStyle = '#a07040'; elli(c, w * 0.5, h * 0.42, w * 0.35, h * 0.3);
-  c.fillStyle = '#b88050'; elli(c, w * 0.5, h * 0.38, w * 0.28, h * 0.22);
-  c.strokeStyle = '#8a5a30'; c.lineWidth = w * 0.02;
-  c.beginPath(); c.moveTo(w * 0.5, h * 0.15); c.lineTo(w * 0.5, h * 0.65); c.moveTo(w * 0.22, h * 0.3); c.lineTo(w * 0.78, h * 0.3); c.moveTo(w * 0.2, h * 0.48); c.lineTo(w * 0.8, h * 0.48); c.stroke();
-  c.strokeStyle = '#c89860'; c.lineWidth = w * 0.02;
-  c.beginPath(); c.ellipse(w * 0.5, h * 0.42, w * 0.35, h * 0.3, 0, 0, Math.PI * 2); c.stroke();
-  c.fillStyle = '#3a8a3a'; circ(c, w * 0.14, h * 0.5, w * 0.12);
-  c.fillStyle = '#fff'; circ(c, w * 0.11, h * 0.46, w * 0.04);
-  c.fillStyle = '#111'; circ(c, w * 0.11, h * 0.46, w * 0.02);
-  c.strokeStyle = '#286828'; c.lineWidth = w * 0.015;
-  c.beginPath(); c.arc(w * 0.12, h * 0.56, w * 0.04, 0, Math.PI); c.stroke();
-  c.fillStyle = '#3a8a3a';
-  elli(c, w * 0.28, h * 0.72, w * 0.08, h * 0.05); elli(c, w * 0.68, h * 0.72, w * 0.08, h * 0.05);
-  tri(c, w * 0.82, h * 0.5, w * 0.95, h * 0.44, w * 0.9, h * 0.56);
+  const cx = w * 0.5;
+  // shell (big dome)
+  c.fillStyle = '#2a9a2a'; elli(c, cx, h * 0.45, w * 0.4, h * 0.35);
+  // shell pattern — hexagonal plates
+  c.fillStyle = '#1a7a1a'; elli(c, cx, h * 0.4, w * 0.22, h * 0.18);
+  c.strokeStyle = '#0a6a0a'; c.lineWidth = w * 0.02;
+  c.beginPath(); c.ellipse(cx, h * 0.45, w * 0.38, h * 0.33, 0, 0, Math.PI * 2); c.stroke();
+  c.beginPath(); c.ellipse(cx, h * 0.4, w * 0.22, h * 0.18, 0, 0, Math.PI * 2); c.stroke();
+  // shell highlight
+  c.fillStyle = 'rgba(255,255,255,0.15)'; elli(c, cx - w * 0.08, h * 0.3, w * 0.12, h * 0.1);
+  // shell rim
+  c.fillStyle = '#f0d060'; elli(c, cx, h * 0.72, w * 0.38, h * 0.06);
+  // head (big, round, cute)
+  c.fillStyle = '#3ab83a'; circ(c, w * 0.12, h * 0.5, w * 0.16);
+  // big cartoon eyes
+  c.fillStyle = '#fff'; circ(c, w * 0.08, h * 0.44, w * 0.08); circ(c, w * 0.18, h * 0.44, w * 0.06);
+  c.fillStyle = '#111'; circ(c, w * 0.08, h * 0.45, w * 0.04); circ(c, w * 0.18, h * 0.45, w * 0.03);
+  c.fillStyle = '#fff'; circ(c, w * 0.07, h * 0.42, w * 0.015); circ(c, w * 0.17, h * 0.42, w * 0.012);
+  // cute smile
+  c.strokeStyle = '#1a7a1a'; c.lineWidth = w * 0.02;
+  c.beginPath(); c.arc(w * 0.12, h * 0.52, w * 0.06, 0.1, Math.PI - 0.1); c.stroke();
+  // stubby legs
+  c.fillStyle = '#3ab83a';
+  elli(c, w * 0.26, h * 0.78, w * 0.08, h * 0.07);
+  elli(c, w * 0.72, h * 0.78, w * 0.08, h * 0.07);
+  // little tail
+  c.fillStyle = '#3ab83a'; tri(c, w * 0.88, h * 0.55, w * 0.98, h * 0.5, w * 0.92, h * 0.6);
 }
 
 function drawShell(c: C, w: number, h: number) {
-  c.fillStyle = '#a07040'; elli(c, w * 0.5, h * 0.5, w * 0.42, h * 0.38);
-  c.fillStyle = '#b88050'; elli(c, w * 0.5, h * 0.42, w * 0.35, h * 0.28);
-  c.strokeStyle = '#8a5a30'; c.lineWidth = w * 0.025;
-  c.beginPath(); c.moveTo(w * 0.5, h * 0.12); c.lineTo(w * 0.5, h * 0.85); c.moveTo(w * 0.12, h * 0.4); c.lineTo(w * 0.88, h * 0.4); c.moveTo(w * 0.12, h * 0.6); c.lineTo(w * 0.88, h * 0.6); c.stroke();
-  c.strokeStyle = '#c89860'; c.lineWidth = w * 0.025;
-  c.beginPath(); c.ellipse(w * 0.5, h * 0.5, w * 0.42, h * 0.38, 0, 0, Math.PI * 2); c.stroke();
-  c.fillStyle = 'rgba(255,255,255,0.12)'; elli(c, w * 0.4, h * 0.3, w * 0.2, h * 0.12);
+  const cx = w * 0.5;
+  // shell on its side — spinning
+  c.fillStyle = '#2a9a2a'; elli(c, cx, h * 0.5, w * 0.44, h * 0.4);
+  // shell pattern
+  c.fillStyle = '#1a7a1a'; elli(c, cx, h * 0.45, w * 0.25, h * 0.2);
+  c.strokeStyle = '#0a6a0a'; c.lineWidth = w * 0.025;
+  c.beginPath(); c.ellipse(cx, h * 0.5, w * 0.42, h * 0.38, 0, 0, Math.PI * 2); c.stroke();
+  c.beginPath(); c.ellipse(cx, h * 0.45, w * 0.25, h * 0.2, 0, 0, Math.PI * 2); c.stroke();
+  // shell rim
+  c.fillStyle = '#f0d060'; elli(c, cx, h * 0.82, w * 0.4, h * 0.06);
+  // highlight
+  c.fillStyle = 'rgba(255,255,255,0.18)'; elli(c, cx - w * 0.1, h * 0.3, w * 0.14, h * 0.12);
 }
 
 function drawSkunk(c: C, w: number, h: number) {

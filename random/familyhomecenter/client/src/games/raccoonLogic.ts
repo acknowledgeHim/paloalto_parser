@@ -154,8 +154,8 @@ const ENEMY_DEFS: Record<string, { w: number; h: number; hp: number; speed: numb
   monkey:       { w: 14, h: 14, hp: 1, speed: 0,   activateRange: 7 },
   fish:         { w: 12, h: 12, hp: 1, speed: 0,   activateRange: 999 },
   eagle:        { w: 18, h: 14, hp: 1, speed: 0,   activateRange: 7 },
-  turtle:       { w: 14, h: 14, hp: 1, speed: 1.5, activateRange: 999 },
-  shell:        { w: 14, h: 10, hp: 99, speed: 0,  activateRange: 999 },
+  turtle:       { w: 18, h: 18, hp: 1, speed: 1.5, activateRange: 999 },
+  shell:        { w: 16, h: 12, hp: 99, speed: 0,  activateRange: 999 },
   skunk:        { w: 16, h: 14, hp: 2, speed: 0,   activateRange: 8 },
   garbage:      { w: 10, h: 8,  hp: 1, speed: 4.0, activateRange: 999 },
   snowball:     { w: 8,  h: 8,  hp: 1, speed: 5.0, activateRange: 999 },
@@ -433,9 +433,9 @@ function generateLevel(worldIdx: number, levelIdx: number): BuildResult {
     switch (section) {
       case 'bricks': {
         const len = 3 + Math.floor(rand() * 5);
-        const h = 4 + Math.floor(rand() * 3);
+        const h = Math.max(4, 4 + Math.floor(rand() * 3));
         const r = gr - h;
-        if (r > 0) {
+        if (r > 0 && r < gr - 3) {
           placeRow(grid, cursor, r, len, Tile.BRICK);
           for (let i = 0; i < len; i++) {
             if (rand() < 0.35) grid[r][cursor + i] = rand() < 0.35 ? Tile.POWERUP_BOX : Tile.QUESTION;
@@ -627,8 +627,8 @@ function generateLevel(worldIdx: number, levelIdx: number): BuildResult {
       }
       case 'powerup': {
         const len = 3 + Math.floor(rand() * 4);
-        const r = gr - 5;
-        if (r > 0) {
+        const r = gr - Math.max(5, 4);
+        if (r > 0 && r < gr - 3) {
           for (let i = 0; i < len; i++) {
             if (cursor + i < W) grid[r][cursor + i] = i === Math.floor(len / 2) ? Tile.POWERUP_BOX : Tile.QUESTION;
           }
@@ -965,21 +965,20 @@ export function stepPlayer(p: Player, input: Input, level: Level, dt: number): {
 
   if (p.y > level.rows * T + T * 4) { p.dead = true; p.lives--; }
 
-  // held shell follows player
+  // held shell follows player — release run to fire
   if (p.holdingShell) {
     const sh = p.holdingShell;
     if (!sh.alive) { p.holdingShell = null; }
-    else {
+    else if (!input.run) {
+      // released run button → fire the shell
+      sh.shellMoving = true;
+      sh.vx = (p.facing === 'right' ? 1 : -1) * 10 * T;
+      sh.held = false;
+      p.holdingShell = null;
+    } else {
       sh.x = p.facing === 'right' ? p.x + p.w + 1 : p.x - sh.w - 1;
       sh.y = p.y + (p.h - sh.h) / 2;
       sh.held = true;
-      // throw shell with run button
-      if (input.run) {
-        sh.shellMoving = true;
-        sh.vx = (p.facing === 'right' ? 1 : -1) * 10 * T;
-        sh.held = false;
-        p.holdingShell = null;
-      }
     }
   }
 
@@ -1059,7 +1058,16 @@ export function stepEntity(e: Entity, level: Level, players: Player[], dt: numbe
         resolveX(e, level, dt);
         resolveY(e, level, dt);
         const ft = Math.floor((e.vx > 0 ? e.x + e.w + 2 : e.x - 2) / T);
-        if (isSolid(tileAt(level, ft, Math.floor((e.y + e.h / 2) / T)))) e.vx = -e.vx;
+        const fty = Math.floor((e.y + e.h / 2) / T);
+        const wallTile = tileAt(level, ft, fty);
+        if (isSolid(wallTile)) {
+          e.vx = -e.vx;
+          // shell hits ? or ! blocks from the side
+          if (wallTile === Tile.QUESTION || wallTile === Tile.POWERUP_BOX || wallTile === Tile.BRICK) {
+            const owner = players[0];
+            if (owner) hitBlock(ft, fty, level, owner);
+          }
+        }
         for (const other of level.entities) {
           if (other === e || !other.alive || other.kind !== 'enemy') continue;
           if (Math.abs(other.x - e.x) < (other.w + e.w) / 2 && Math.abs(other.y - e.y) < (other.h + e.h) / 2) other.alive = false;
@@ -1141,11 +1149,14 @@ export function stepEntity(e: Entity, level: Level, players: Player[], dt: numbe
       if (e.y > level.rows * T || e.x < 0 || e.x > level.cols * T) { e.alive = false; break; }
       const gby = Math.floor((e.y + e.h) / T), gbx = Math.floor(e.x / T);
       if (gby >= 0 && gby < level.rows && gbx >= 0 && gbx < level.cols && isSolid(level.tiles[gby][gbx])) {
+        if (Math.abs(e.vx) < 1.5 * T) {
+          e.alive = false; break;
+        }
         e.y = gby * T - e.h;
         e.vy = 0;
-        e.vx *= 0.97;
-        if (Math.abs(e.vx) < 0.5 * T) e.vx = 0;
-        if (e.timer > 5) e.alive = false;
+        e.vx *= 0.92;
+        if (Math.abs(e.vx) < 1 * T) { e.alive = false; break; }
+        if (e.timer > 4) e.alive = false;
       }
       // wall bounce
       const gwx = Math.floor((e.vx > 0 ? e.x + e.w : e.x) / T);
@@ -1187,8 +1198,10 @@ export function stepEntity(e: Entity, level: Level, players: Player[], dt: numbe
 // ── player-entity interactions ──────────────────────────────────
 export function checkPlayerEntity(p: Player, e: Entity): 'stomp' | 'hurt' | 'collect' | null {
   if (p.dead || !e.alive) return null;
-  const ox = Math.abs(p.x + p.w / 2 - (e.x + e.w / 2)) - (p.w + e.w) / 2;
-  const oy = Math.abs(p.y + p.h / 2 - (e.y + e.h / 2)) - (p.h + e.h) / 2;
+  // shrink hitboxes slightly so player must actually overlap the sprite
+  const shrink = e.kind === 'enemy' ? 3 : 0;
+  const ox = Math.abs(p.x + p.w / 2 - (e.x + e.w / 2)) - (p.w + e.w) / 2 + shrink;
+  const oy = Math.abs(p.y + p.h / 2 - (e.y + e.h / 2)) - (p.h + e.h) / 2 + shrink;
   if (ox >= 0 || oy >= 0) return null;
 
   if (e.kind === 'coin' || e.kind === 'item') return 'collect';
@@ -1233,18 +1246,21 @@ export function handleHurt(p: Player, _e: Entity): void {
   else { p.prevPower = p.power; p.power = 'small'; p.h = PH_SMALL; p.hurtTimer = 1.5; p.invTimer = 1.5; }
 }
 
-export function handleCollect(p: Player, e: Entity, _level: Level): number {
+export function handleCollect(p: Player, e: Entity, _level: Level, input?: Input): number {
   if (e.kind === 'coin') { e.alive = false; p.coins++; if (p.coins >= 100) { p.coins -= 100; p.lives++; } return 10; }
   if ((e.subKind as string) === 'shell' && !e.shellMoving) {
     if (p.holdingShell) {
       // already holding one — kick it instead
       e.shellMoving = true; e.vx = (p.facing === 'right' ? 1 : -1) * 8 * T;
-    } else {
-      // pick up the shell
+    } else if (input?.run) {
+      // hold run to pick up
       p.holdingShell = e;
       e.held = true;
       e.shellMoving = false;
       e.vx = 0;
+    } else {
+      // not holding run — kick it
+      e.shellMoving = true; e.vx = (p.facing === 'right' ? 1 : -1) * 8 * T;
     }
     return 100;
   }

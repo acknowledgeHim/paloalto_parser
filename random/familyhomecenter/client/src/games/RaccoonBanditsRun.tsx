@@ -1060,7 +1060,9 @@ export function RaccoonBanditsRun({ mode, levelIdx, onFinish, netSync, remoteNam
         for (const e of g.level.entities) stepEntity(e, g.level, g.players, dt);
 
         // player-entity interactions
-        for (const p of g.players) {
+        for (let pi = 0; pi < g.players.length; pi++) {
+          const p = g.players[pi];
+          const pInp = g.input[Math.min(pi, g.input.length - 1)];
           for (const e of g.level.entities) {
             const r = checkPlayerEntity(p, e);
             if (r === 'stomp') {
@@ -1076,7 +1078,7 @@ export function RaccoonBanditsRun({ mode, levelIdx, onFinish, netSync, remoteNam
               handleHurt(p, e);
               musicRef.current?.playTone(200, 0.2, 'sawtooth');
             } else if (r === 'collect') {
-              const pts = handleCollect(p, e, g.level);
+              const pts = handleCollect(p, e, g.level, pInp);
               p.score += pts;
               if (pts > 0) g.level.entities.push(spawnScorePopup(e.x, e.y, pts));
               musicRef.current?.playTone(880, 0.08);
@@ -1220,7 +1222,7 @@ export function RaccoonBanditsRun({ mode, levelIdx, onFinish, netSync, remoteNam
           continue;
         }
         // enemy
-        drawEnemySprite(ctx, ex, ey, e.w, e.h, e.subKind as string, e.facing === 'right', e.frame);
+        drawEnemySprite(ctx, ex, ey, e.w, e.h, e.subKind as string, e.facing === 'right', e.frame, e.vy);
       }
 
       // remote player (network co-op)
