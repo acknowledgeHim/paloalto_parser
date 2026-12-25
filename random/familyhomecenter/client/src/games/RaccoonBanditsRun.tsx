@@ -11,7 +11,7 @@ import {
   newPlayer, buildLevel, tileAt, stepPlayer, stepEntity,
   checkPlayerEntity, handleStomp, handleHurt, handleCollect,
   hitBlock, checkLaserEntity, spawnLaser, spawnScorePopup,
-  ALL_LEVELS, WORLDS, PLAYER_COLORS, PLAYER_NAMES,
+  ALL_LEVELS, WORLDS, PLAYER_COLORS, PLAYER_NAMES, CHARACTERS,
 } from './raccoonLogic.js';
 import { MusicEngine, worldTrackIndex, BOSS_TRACK } from './raccoonMusic.js';
 import type { GameSync, NetPlayerState } from './raccoonNet.js';
@@ -36,6 +36,7 @@ export interface Controls {
   netSync?: GameSync | null;
   remoteName?: string;
   keyBindings?: KeyBindings;
+  characterIdx?: number;
 }
 
 interface GameState {
@@ -940,7 +941,7 @@ function setInput(g: { input: Input[]; turnIndex: number }, key: string, down: b
 }
 
 // ── main component ──────────────────────────────────────────────
-export function RaccoonBanditsRun({ mode, levelIdx, onFinish, netSync, remoteName, keyBindings }: Controls) {
+export function RaccoonBanditsRun({ mode, levelIdx, onFinish, netSync, remoteName, keyBindings, characterIdx = 0 }: Controls) {
   const kb = keyBindings ?? DEFAULT_KEYS;
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const fs = useFullscreen<HTMLDivElement>();
@@ -1242,7 +1243,7 @@ export function RaccoonBanditsRun({ mode, levelIdx, onFinish, netSync, remoteNam
         if (p.dead && g.phase !== 'dying') continue;
         const px = p.x - g.camX;
         const py = p.y;
-        const color = PLAYER_COLORS[i % PLAYER_COLORS.length];
+        const color = i === 0 ? (CHARACTERS[characterIdx]?.color ?? PLAYER_COLORS[0]) : PLAYER_COLORS[i % PLAYER_COLORS.length];
         const isBig = p.power !== 'small';
         const ph = isBig ? PH_BIG : PH_SMALL;
         const pFrame = walkFrame(timeRef.current, p.vx, p.onGround, p.vy);
@@ -1292,7 +1293,8 @@ export function RaccoonBanditsRun({ mode, levelIdx, onFinish, netSync, remoteNam
 
         if (g.players.length > 1 || g.mode === 'netcoop') {
           ctx.fillStyle = color; ctx.font = '6px monospace';
-          ctx.fillText(PLAYER_NAMES[i] ?? `P${i + 1}`, px - 2, py - 4);
+          const pName = i === 0 ? (CHARACTERS[characterIdx]?.name ?? PLAYER_NAMES[0]) : (PLAYER_NAMES[i] ?? `P${i + 1}`);
+          ctx.fillText(pName, px - 2, py - 4);
         }
       }
 

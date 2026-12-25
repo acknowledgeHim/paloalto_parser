@@ -7,7 +7,8 @@ import { useLimit, LimitNote, useActivityClock } from '../utils/limits.js';
 import { startPlay } from './plays.js';
 import { RaccoonBanditsRun, type RunResult, type Controls, type KeyBindings, DEFAULT_KEYS } from './RaccoonBanditsRun.js';
 import { GameSync } from './raccoonNet.js';
-import { WORLDS, ALL_LEVELS, type MultiplayerMode, PLAYER_NAMES } from './raccoonLogic.js';
+import { WORLDS, ALL_LEVELS, type MultiplayerMode, PLAYER_NAMES, CHARACTERS } from './raccoonLogic.js';
+import { drawRaccoonSprite } from './raccoonSprites.js';
 
 const BINDINGS_KEY = 'raccoon-bandits-keybindings';
 function loadBindings(): KeyBindings {
@@ -26,6 +27,19 @@ function keyLabel(k: string): string {
   return k;
 }
 
+function CharPreview({ color }: { color: string }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const c = ref.current;
+    if (!c) return;
+    const ctx = c.getContext('2d');
+    if (!ctx) return;
+    ctx.clearRect(0, 0, 48, 56);
+    drawRaccoonSprite(ctx, 4, 2, 40, 52, color, 'stand', false);
+  }, [color]);
+  return <canvas ref={ref} width={48} height={56} style={{ width: 48, height: 56, imageRendering: 'auto' }} />;
+}
+
 const GAME = 'raccoon-bandits';
 
 export function RaccoonBanditsPage() {
@@ -42,6 +56,9 @@ export function RaccoonBanditsPage() {
   const [showHelp, setShowHelp] = useState(false);
   const [keyBindings, setKeyBindings] = useState<KeyBindings>(loadBindings);
   const [remapping, setRemapping] = useState<keyof KeyBindings | null>(null);
+  const [charIdx, setCharIdx] = useState(() => {
+    try { return parseInt(localStorage.getItem('raccoon-bandits-character') ?? '0') || 0; } catch { return 0; }
+  });
 
   // network co-op state
   const [netSync, setNetSync] = useState<GameSync | null>(null);
@@ -160,6 +177,7 @@ export function RaccoonBanditsPage() {
         netSync={mode === 'netcoop' ? netSync : null}
         remoteName={peerName}
         keyBindings={keyBindings}
+        characterIdx={charIdx}
       />
     );
   }
@@ -218,6 +236,26 @@ export function RaccoonBanditsPage() {
           {netError && <p style={{ color: '#f44' }}>{netError}</p>}
         </div>
       )}
+
+      {/* Character picker */}
+      <div style={{ marginBottom: 16 }}>
+        <h3 style={{ margin: '8px 0 8px' }}>Choose Your Raccoon</h3>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8 }}>
+          {CHARACTERS.map((ch, ci) => (
+            <button key={ch.id} onClick={() => { setCharIdx(ci); localStorage.setItem('raccoon-bandits-character', String(ci)); }}
+              style={{
+                background: ci === charIdx ? '#1a2a3a' : '#111',
+                border: ci === charIdx ? `2px solid ${ch.color}` : '2px solid #333',
+                borderRadius: 10, padding: '8px 4px 6px', cursor: 'pointer',
+                display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4,
+              }}>
+              <CharPreview color={ch.color} />
+              <span style={{ color: ch.color, fontWeight: 'bold', fontSize: 12 }}>{ch.name}</span>
+              <span style={{ color: '#888', fontSize: 10, lineHeight: 1.2 }}>{ch.desc}</span>
+            </button>
+          ))}
+        </div>
+      </div>
 
       {/* World / level selector */}
       <div style={{ marginBottom: 12 }}>

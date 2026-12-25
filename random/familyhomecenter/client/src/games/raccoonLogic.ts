@@ -735,6 +735,25 @@ export function buildLevel(def: LevelDef): Level {
 export const PLAYER_COLORS = ['#7a8a9a', '#a07050', '#5888b0', '#b0a060'];
 export const PLAYER_NAMES = ['Bandit', 'Rascal', 'Patches', 'Stripe'];
 
+// ── character roster ────────────────────────────────────────────
+export interface CharacterDef {
+  id: string;
+  name: string;
+  color: string;
+  accent: string;
+  desc: string;
+}
+export const CHARACTERS: CharacterDef[] = [
+  { id: 'bandit',  name: 'Bandit',  color: '#7a8a9a', accent: '#556070', desc: 'The classic grey raccoon — quick and balanced' },
+  { id: 'rascal',  name: 'Rascal',  color: '#a07050', accent: '#7a5030', desc: 'Brown and bold — a little wild and reckless' },
+  { id: 'patches', name: 'Patches', color: '#5888b0', accent: '#3a6888', desc: 'Cool blue coat — calm under pressure' },
+  { id: 'stripe',  name: 'Stripe',  color: '#b0a060', accent: '#8a7a40', desc: 'Golden fur with extra-long tail stripes' },
+  { id: 'rosie',   name: 'Rosie',   color: '#d07888', accent: '#a85868', desc: 'Pink and fierce — fastest runner of the crew' },
+  { id: 'luna',    name: 'Luna',    color: '#8878b8', accent: '#6858a0', desc: 'Purple night owl — sees best in the dark' },
+  { id: 'ember',   name: 'Ember',   color: '#d07040', accent: '#a85020', desc: 'Fiery orange — leaves sparks when she slides' },
+  { id: 'frost',   name: 'Frost',   color: '#88c0d0', accent: '#5898a8', desc: 'Icy white-blue — right at home in the tundra' },
+];
+
 // ── collision helpers ───────────────────────────────────────────
 export function tileAt(level: Level, tx: number, ty: number): Tile {
   if (tx < 0 || tx >= level.cols || ty < 0 || ty >= level.rows) return Tile.AIR;
