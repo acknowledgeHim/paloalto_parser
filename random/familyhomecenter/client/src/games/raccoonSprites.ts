@@ -199,7 +199,7 @@ export function drawRaccoonSprite(
 
 export function drawEnemySprite(
   c: C, gx: number, gy: number, ew: number, eh: number,
-  subKind: string, flip: boolean,
+  subKind: string, flip: boolean, frame = 0,
 ) {
   c.save();
   if (flip) {
@@ -226,7 +226,7 @@ export function drawEnemySprite(
     case 'turtle': drawTurtle(c, w, h); break;
     case 'shell': drawShell(c, w, h); break;
     case 'skunk': drawSkunk(c, w, h); break;
-    case 'garbage': drawProjectile(c, w, h, '#6a7a40'); break;
+    case 'garbage': drawGarbage(c, w, h, frame); break;
     case 'snowball': drawProjectile(c, w, h, '#dde8f0'); break;
     case 'coconut': drawProjectile(c, w, h, '#a07040'); break;
     default:
@@ -521,34 +521,72 @@ function drawShell(c: C, w: number, h: number) {
 }
 
 function drawSkunk(c: C, w: number, h: number) {
-  const cx = w * 0.5;
-  // body — black
-  c.fillStyle = '#222'; elli(c, cx, h * 0.6, w * 0.35, h * 0.28);
-  // white stripe down the back
-  c.fillStyle = '#eee';
-  c.beginPath(); c.moveTo(cx - w * 0.06, h * 0.15); c.lineTo(cx + w * 0.06, h * 0.15);
-  c.lineTo(cx + w * 0.08, h * 0.85); c.lineTo(cx - w * 0.08, h * 0.85); c.closePath(); c.fill();
-  // head
-  c.fillStyle = '#222'; circ(c, cx, h * 0.3, w * 0.2);
-  // white face stripe
-  c.fillStyle = '#eee';
-  c.beginPath(); c.moveTo(cx - w * 0.04, h * 0.12); c.lineTo(cx + w * 0.04, h * 0.12);
-  c.lineTo(cx + w * 0.03, h * 0.35); c.lineTo(cx - w * 0.03, h * 0.35); c.closePath(); c.fill();
-  // eyes
-  c.fillStyle = '#f44'; circ(c, cx - w * 0.1, h * 0.28, w * 0.05);
-  circ(c, cx + w * 0.1, h * 0.28, w * 0.05);
-  // big bushy tail — arced up
-  c.fillStyle = '#222';
-  c.beginPath(); c.moveTo(cx + w * 0.1, h * 0.5);
-  c.quadraticCurveTo(cx + w * 0.45, h * 0.1, cx + w * 0.15, h * 0.08);
-  c.quadraticCurveTo(cx + w * 0.35, h * 0.3, cx + w * 0.05, h * 0.55); c.closePath(); c.fill();
+  const cx = w * 0.4;
+  // big bushy tail — the signature feature, curves up and over the body
+  c.fillStyle = '#1a1a1a';
+  c.beginPath();
+  c.moveTo(w * 0.55, h * 0.65);
+  c.bezierCurveTo(w * 0.9, h * 0.5, w * 0.95, h * 0.05, w * 0.55, h * 0.02);
+  c.bezierCurveTo(w * 0.75, h * 0.15, w * 0.7, h * 0.55, w * 0.45, h * 0.6);
+  c.closePath(); c.fill();
   // tail white stripe
-  c.fillStyle = '#eee';
-  c.beginPath(); c.moveTo(cx + w * 0.1, h * 0.48);
-  c.quadraticCurveTo(cx + w * 0.38, h * 0.18, cx + w * 0.17, h * 0.13);
-  c.quadraticCurveTo(cx + w * 0.32, h * 0.3, cx + w * 0.08, h * 0.5); c.closePath(); c.fill();
-  // nose
-  c.fillStyle = '#f88'; circ(c, cx, h * 0.35, w * 0.04);
+  c.fillStyle = '#f0f0f0';
+  c.beginPath();
+  c.moveTo(w * 0.52, h * 0.62);
+  c.bezierCurveTo(w * 0.82, h * 0.48, w * 0.85, h * 0.1, w * 0.58, h * 0.06);
+  c.bezierCurveTo(w * 0.72, h * 0.18, w * 0.68, h * 0.5, w * 0.47, h * 0.58);
+  c.closePath(); c.fill();
+  // body — low and hunched
+  c.fillStyle = '#1a1a1a'; elli(c, cx, h * 0.7, w * 0.32, h * 0.22);
+  // white back stripes (two V-shaped stripes from head down back)
+  c.fillStyle = '#f0f0f0';
+  c.beginPath(); c.moveTo(cx, h * 0.38);
+  c.lineTo(cx - w * 0.12, h * 0.88); c.lineTo(cx - w * 0.06, h * 0.88);
+  c.lineTo(cx, h * 0.5);
+  c.lineTo(cx, h * 0.88); c.lineTo(cx + w * 0.06, h * 0.88);
+  c.closePath(); c.fill();
+  // head — small, pointy snout
+  c.fillStyle = '#1a1a1a'; elli(c, cx, h * 0.42, w * 0.18, h * 0.14);
+  // white face stripe (triangle from forehead to nose)
+  c.fillStyle = '#f0f0f0';
+  c.beginPath(); c.moveTo(cx - w * 0.06, h * 0.3); c.lineTo(cx + w * 0.06, h * 0.3);
+  c.lineTo(cx + w * 0.02, h * 0.5); c.lineTo(cx - w * 0.02, h * 0.5); c.closePath(); c.fill();
+  // beady eyes
+  c.fillStyle = '#ff3333'; circ(c, cx - w * 0.09, h * 0.39, w * 0.04);
+  circ(c, cx + w * 0.09, h * 0.39, w * 0.04);
+  c.fillStyle = '#fff'; circ(c, cx - w * 0.1, h * 0.38, w * 0.015);
+  circ(c, cx + w * 0.08, h * 0.38, w * 0.015);
+  // pink nose at tip of snout
+  c.fillStyle = '#ff8899'; circ(c, cx, h * 0.5, w * 0.035);
+  // little ears
+  c.fillStyle = '#1a1a1a';
+  tri(c, cx - w * 0.15, h * 0.35, cx - w * 0.08, h * 0.35, cx - w * 0.12, h * 0.25);
+  tri(c, cx + w * 0.15, h * 0.35, cx + w * 0.08, h * 0.35, cx + w * 0.12, h * 0.25);
+  // feet
+  c.fillStyle = '#111';
+  elli(c, cx - w * 0.18, h * 0.9, w * 0.08, h * 0.06);
+  elli(c, cx + w * 0.18, h * 0.9, w * 0.08, h * 0.06);
+}
+
+function drawGarbage(c: C, w: number, h: number, frame: number) {
+  c.save();
+  c.translate(w * 0.5, h * 0.5);
+  c.rotate(frame * 6);
+  c.translate(-w * 0.5, -h * 0.5);
+  // crumpled brown bag
+  c.fillStyle = '#8a7a50';
+  c.beginPath();
+  c.moveTo(w * 0.15, h * 0.3); c.lineTo(w * 0.3, h * 0.1);
+  c.lineTo(w * 0.7, h * 0.15); c.lineTo(w * 0.85, h * 0.35);
+  c.lineTo(w * 0.8, h * 0.75); c.lineTo(w * 0.55, h * 0.9);
+  c.lineTo(w * 0.2, h * 0.8); c.closePath(); c.fill();
+  // crumple lines
+  c.strokeStyle = '#6a5a30'; c.lineWidth = 0.5;
+  c.beginPath(); c.moveTo(w * 0.3, h * 0.3); c.lineTo(w * 0.6, h * 0.5); c.stroke();
+  c.beginPath(); c.moveTo(w * 0.4, h * 0.6); c.lineTo(w * 0.7, h * 0.4); c.stroke();
+  // green splotch (old food)
+  c.fillStyle = '#6a8a40'; circ(c, w * 0.45, h * 0.45, w * 0.12);
+  c.restore();
 }
 
 function drawProjectile(c: C, w: number, h: number, color: string) {

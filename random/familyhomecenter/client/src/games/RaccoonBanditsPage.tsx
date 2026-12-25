@@ -7,7 +7,7 @@ import { useLimit, LimitNote, useActivityClock } from '../utils/limits.js';
 import { startPlay } from './plays.js';
 import { RaccoonBanditsRun, type RunResult, type Controls, type KeyBindings, DEFAULT_KEYS } from './RaccoonBanditsRun.js';
 import { GameSync } from './raccoonNet.js';
-import { WORLDS, ALL_LEVELS, type MultiplayerMode, PLAYER_NAMES, CHARACTERS } from './raccoonLogic.js';
+import { WORLDS, ALL_LEVELS, type MultiplayerMode, PLAYER_NAMES, CHARACTERS, type Difficulty, setDifficulty } from './raccoonLogic.js';
 import { drawRaccoonSprite } from './raccoonSprites.js';
 
 const BINDINGS_KEY = 'raccoon-bandits-keybindings';
@@ -59,6 +59,9 @@ export function RaccoonBanditsPage() {
   const [charIdx, setCharIdx] = useState(() => {
     try { return parseInt(localStorage.getItem('raccoon-bandits-character') ?? '0') || 0; } catch { return 0; }
   });
+  const [difficulty, setDiff] = useState<Difficulty>(() => {
+    try { return (localStorage.getItem('raccoon-bandits-difficulty') as Difficulty) || 'medium'; } catch { return 'medium'; }
+  });
 
   // network co-op state
   const [netSync, setNetSync] = useState<GameSync | null>(null);
@@ -98,9 +101,10 @@ export function RaccoonBanditsPage() {
 
   const startGame = useCallback(async () => {
     if (!me?.id) return;
+    setDifficulty(difficulty);
     await startPlay(GAME, me.id);
     setPlaying(true);
-  }, [me?.id]);
+  }, [me?.id, difficulty]);
 
   // network co-op
   const createRoom = useCallback(async () => {
@@ -201,6 +205,21 @@ export function RaccoonBanditsPage() {
             style={{ padding: '6px 12px', borderRadius: 6, border: mode === m ? '2px solid #4af' : '2px solid #444',
               background: mode === m ? '#234' : '#111', color: '#fff', cursor: 'pointer', fontSize: 13 }}>
             {m === 'single' ? '1 Player' : m === 'turns' ? 'Take Turns' : m === 'coop' ? 'Local Co-op' : 'Online Co-op'}
+          </button>
+        ))}
+      </div>
+
+      {/* Difficulty selector */}
+      <div style={{ display: 'flex', gap: 8, margin: '0 0 12px', alignItems: 'center' }}>
+        <span style={{ color: '#aaa', fontSize: 13 }}>Difficulty:</span>
+        {(['easy', 'medium', 'hard'] as Difficulty[]).map(d => (
+          <button key={d} onClick={() => { setDiff(d); localStorage.setItem('raccoon-bandits-difficulty', d); }}
+            style={{ padding: '5px 14px', borderRadius: 6, fontSize: 13, cursor: 'pointer',
+              border: difficulty === d ? '2px solid ' + (d === 'easy' ? '#4c4' : d === 'hard' ? '#f44' : '#fa4') : '2px solid #444',
+              background: difficulty === d ? (d === 'easy' ? '#143' : d === 'hard' ? '#411' : '#331') : '#111',
+              color: difficulty === d ? (d === 'easy' ? '#4c4' : d === 'hard' ? '#f44' : '#fa4') : '#888',
+            }}>
+            {d === 'easy' ? 'Easy' : d === 'medium' ? 'Medium' : 'Hard'}
           </button>
         ))}
       </div>

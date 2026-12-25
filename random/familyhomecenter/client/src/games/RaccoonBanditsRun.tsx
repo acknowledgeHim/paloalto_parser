@@ -1220,7 +1220,7 @@ export function RaccoonBanditsRun({ mode, levelIdx, onFinish, netSync, remoteNam
           continue;
         }
         // enemy
-        drawEnemySprite(ctx, ex, ey, e.w, e.h, e.subKind as string, e.facing === 'right');
+        drawEnemySprite(ctx, ex, ey, e.w, e.h, e.subKind as string, e.facing === 'right', e.frame);
       }
 
       // remote player (network co-op)

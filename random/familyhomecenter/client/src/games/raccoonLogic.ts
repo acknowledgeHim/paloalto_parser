@@ -133,7 +133,7 @@ export function newPlayer(spawnX: number, spawnY: number, _idx: number): Player 
     power: 'small', prevPower: 'small',
     onGround: false, ducking: false,
     invTimer: 0, hurtTimer: 0, starTimer: 0,
-    dead: false, lives: 3, coins: 0, score: 0,
+    dead: false, lives: _difficulty === 'easy' ? 5 : _difficulty === 'hard' ? 2 : 3, coins: 0, score: 0,
     tailFloating: false, frame: 0,
     onIce: false, inWater: false,
     sliding: false, onSlope: null,
@@ -362,6 +362,10 @@ function generateLevel(worldIdx: number, levelIdx: number): BuildResult {
   const diff = worldIdx * 0.5 + levelIdx * 0.4;
   const isBoss = levelIdx === 7;
 
+  // difficulty multipliers: easy = fewer enemies + more coins, hard = more enemies + fewer coins
+  const dm = _difficulty === 'easy' ? 0.5 : _difficulty === 'hard' ? 1.5 : 1.0;
+  const coinMul = _difficulty === 'easy' ? 1.4 : _difficulty === 'hard' ? 0.6 : 1.0;
+
   const W = isBoss ? 110 : 180 + Math.floor(rand() * 60);
   const grid = emptyGrid(W, LEVEL_ROWS);
   const ents: Entity[] = [];
@@ -394,9 +398,9 @@ function generateLevel(worldIdx: number, levelIdx: number): BuildResult {
     }
   }
 
-  // coin arcs over gaps (only some gaps, fewer coins)
+  // coin arcs over gaps
   for (const [gx, gw] of gaps) {
-    if (rand() < 0.4) continue; // skip some gaps
+    if (rand() < 0.5 - coinMul * 0.15) continue;
     const arcH = 3 + Math.floor(rand() * 2);
     const gRow = LEVEL_ROWS - 3;
     for (let i = 0; i < gw; i += 2) {
@@ -438,7 +442,7 @@ function generateLevel(worldIdx: number, levelIdx: number): BuildResult {
           }
         }
         // place enemy under bricks sometimes
-        if (rand() < 0.5 + diff * 0.05) {
+        if (rand() < (0.5 + diff * 0.05) * dm) {
           const ek = wd.enemies[Math.floor(rand() * wd.enemies.length)];
           ents.push(spawnEnemy(ek, cursor + Math.floor(len / 2), gr - 1));
         }
@@ -454,10 +458,9 @@ function generateLevel(worldIdx: number, levelIdx: number): BuildResult {
           const tile = wd.bg === 'sky' ? Tile.CLOUD : Tile.PLATFORM;
           const r = gr - h;
           if (r > 0) placeRow(grid, px, r, len, tile);
-          // fewer coins on platforms
-          if (rand() < 0.5) for (let ci = 0; ci < len; ci += 2) ents.push(spawnCoin(px + ci, r - 1));
+          if (rand() < 0.4 * coinMul) for (let ci = 0; ci < len; ci += 2) ents.push(spawnCoin(px + ci, r - 1));
           // sometimes enemy on platform
-          if (rand() < 0.35) {
+          if (rand() < 0.35 * dm) {
             const ek = wd.enemies[Math.floor(rand() * wd.enemies.length)];
             ents.push(spawnEnemy(ek, px + 1, r - 1));
           }
@@ -469,10 +472,10 @@ function generateLevel(worldIdx: number, levelIdx: number): BuildResult {
       case 'pipe': {
         const h = 2 + Math.floor(rand() * 3);
         if (cursor + 2 < W) placePipe(grid, cursor, gr, h);
-        if (rand() < 0.35 + diff * 0.05) {
+        if (rand() < (0.35 + diff * 0.05) * dm) {
           const skunkRow = gr - 1 - h;
           if (skunkRow >= 0) ents.push(spawnEnemy('skunk', cursor, skunkRow));
-        } else if (rand() < 0.5 + diff * 0.05) {
+        } else if (rand() < (0.5 + diff * 0.05) * dm) {
           const ek = wd.enemies[Math.floor(rand() * wd.enemies.length)];
           ents.push(spawnEnemy(ek, cursor + 3, gr - 1));
         }
@@ -483,7 +486,7 @@ function generateLevel(worldIdx: number, levelIdx: number): BuildResult {
         const h = 3;
         if (cursor + 2 < W) {
           placeWarpPipe(grid, cursor, gr, h);
-          if (rand() < 0.3) {
+          if (rand() < 0.3 * dm) {
             const skunkRow = gr - 1 - h;
             if (skunkRow >= 0) ents.push(spawnEnemy('skunk', cursor, skunkRow));
           }
@@ -588,7 +591,7 @@ function generateLevel(worldIdx: number, levelIdx: number): BuildResult {
           }
         }
         // enemy on top of staircase
-        if (rand() < 0.4) {
+        if (rand() < 0.4 * dm) {
           const topStep = up ? steps - 1 : 0;
           const ek = wd.enemies[Math.floor(rand() * wd.enemies.length)];
           ents.push(spawnEnemy(ek, cursor + topStep, gr - steps - 1));
@@ -597,7 +600,7 @@ function generateLevel(worldIdx: number, levelIdx: number): BuildResult {
         break;
       }
       case 'gauntlet': {
-        const count = 3 + Math.floor(rand() * (2 + diff * 0.5));
+        const count = Math.max(1, Math.floor((3 + Math.floor(rand() * (2 + diff * 0.5))) * dm));
         for (let i = 0; i < count; i++) {
           const ek = wd.enemies[Math.floor(rand() * wd.enemies.length)];
           ents.push(spawnEnemy(ek, cursor + i * 3, gr - 1));
@@ -606,8 +609,7 @@ function generateLevel(worldIdx: number, levelIdx: number): BuildResult {
         break;
       }
       case 'enemy_mix': {
-        // mix of enemies from different worlds for variety
-        const count = 2 + Math.floor(rand() * 3);
+        const count = Math.max(1, Math.floor((2 + Math.floor(rand() * 3)) * dm));
         const mixEnemies = [...wd.enemies];
         // add one or two from other worlds
         const bonus = ALL_ENEMIES[Math.floor(rand() * ALL_ENEMIES.length)];
@@ -632,7 +634,7 @@ function generateLevel(worldIdx: number, levelIdx: number): BuildResult {
           }
         }
         // guard with enemies
-        if (rand() < 0.5) {
+        if (rand() < 0.5 * dm) {
           const ek = wd.enemies[Math.floor(rand() * wd.enemies.length)];
           ents.push(spawnEnemy(ek, cursor + 1, gr - 1));
         }
@@ -641,15 +643,15 @@ function generateLevel(worldIdx: number, levelIdx: number): BuildResult {
       }
       default: {
         used = 5 + Math.floor(rand() * 5);
-        if (rand() < 0.6) {
+        if (rand() < 0.6 * dm) {
           const ek = wd.enemies[Math.floor(rand() * wd.enemies.length)];
           ents.push(spawnEnemy(ek, cursor + Math.floor(used / 2), gr - 1));
           // second enemy sometimes
-          if (rand() < 0.3 + diff * 0.05) {
+          if (rand() < (0.3 + diff * 0.05) * dm) {
             const ek2 = wd.enemies[Math.floor(rand() * wd.enemies.length)];
             ents.push(spawnEnemy(ek2, cursor + Math.floor(used / 2) + 3, gr - 1));
           }
-        } else if (rand() < 0.5) {
+        } else if (rand() < 0.4 * coinMul) {
           ents.push(spawnCoin(cursor + 2, gr - 2));
         }
       }
@@ -740,6 +742,12 @@ export function buildLevel(def: LevelDef): Level {
     def, cloudTimers: new Map(), warps: b.warps ?? [],
   };
 }
+
+// ── difficulty ──────────────────────────────────────────────────
+export type Difficulty = 'easy' | 'medium' | 'hard';
+let _difficulty: Difficulty = 'medium';
+export function setDifficulty(d: Difficulty) { _difficulty = d; }
+export function getDifficulty(): Difficulty { return _difficulty; }
 
 // ── multiplayer ─────────────────────────────────────────────────
 export const PLAYER_COLORS = ['#7a8a9a', '#a07050', '#5888b0', '#b0a060'];
@@ -1127,7 +1135,24 @@ export function stepEntity(e: Entity, level: Level, players: Player[], dt: numbe
         level.entities.push(gb);
       }
       break;
-    case 'garbage':
+    case 'garbage': {
+      e.vy += GRAVITY * T * 0.5 * dt;
+      e.x += e.vx * dt; e.y += e.vy * dt;
+      if (e.y > level.rows * T || e.x < 0 || e.x > level.cols * T) { e.alive = false; break; }
+      const gby = Math.floor((e.y + e.h) / T), gbx = Math.floor(e.x / T);
+      if (gby >= 0 && gby < level.rows && gbx >= 0 && gbx < level.cols && isSolid(level.tiles[gby][gbx])) {
+        e.y = gby * T - e.h;
+        e.vy = 0;
+        e.vx *= 0.97;
+        if (Math.abs(e.vx) < 0.5 * T) e.vx = 0;
+        if (e.timer > 5) e.alive = false;
+      }
+      // wall bounce
+      const gwx = Math.floor((e.vx > 0 ? e.x + e.w : e.x) / T);
+      const gwy = Math.floor(e.y / T);
+      if (gwx >= 0 && gwx < level.cols && gwy >= 0 && gwy < level.rows && isSolid(level.tiles[gwy][gwx])) e.vx = -e.vx * 0.5;
+      break;
+    }
     case 'snowball': case 'coconut':
       e.vy += GRAVITY * T * 0.5 * dt;
       e.x += e.vx * dt; e.y += e.vy * dt;
