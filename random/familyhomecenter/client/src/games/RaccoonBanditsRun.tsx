@@ -807,10 +807,67 @@ function drawBackground(ctx: CanvasRenderingContext2D, bg: BgTheme, camX: number
   ctx.fillStyle = 'rgba(0,0,0,0.08)';
   ctx.fillRect(0, h - 42, w, 2);
 
+  // animated birds / butterflies flying across
+  for (let i = 0; i < 4; i++) {
+    const seed = i * 97 + 13;
+    const birdY = 15 + (seed * 7) % 50;
+    const birdX = ((time * (12 + i * 4) + seed * 31) % (w + 60)) - 30;
+    const wingPhase = Math.sin(time * 8 + i * 2);
+    ctx.fillStyle = bg.farType === 'coral' ? 'rgba(100,180,255,0.4)' : 'rgba(40,40,40,0.35)';
+    ctx.beginPath();
+    // body
+    ctx.ellipse(birdX, birdY, 2, 1, 0, 0, Math.PI * 2); ctx.fill();
+    // wings
+    ctx.beginPath();
+    ctx.moveTo(birdX, birdY);
+    ctx.quadraticCurveTo(birdX - 4, birdY - 3 * wingPhase, birdX - 7, birdY - 1 * wingPhase);
+    ctx.moveTo(birdX, birdY);
+    ctx.quadraticCurveTo(birdX + 4, birdY - 3 * wingPhase, birdX + 7, birdY - 1 * wingPhase);
+    ctx.stroke();
+  }
+
+  // shooting stars (occasional)
+  const starPhase = Math.floor(time * 0.3) % 7;
+  if (starPhase < 2) {
+    const starT = (time * 0.3 - Math.floor(time * 0.3)) * 3;
+    if (starT < 1) {
+      const sx = 40 + starPhase * 80 + starT * 120;
+      const sy = 5 + starPhase * 10 + starT * 30;
+      ctx.strokeStyle = 'rgba(255,255,220,0.7)';
+      ctx.lineWidth = 0.8;
+      ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(sx - 15, sy - 5); ctx.stroke();
+      ctx.fillStyle = 'rgba(255,255,220,0.9)';
+      ctx.beginPath(); ctx.arc(sx, sy, 1, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+
+  // twinkling stars in sky
+  for (let i = 0; i < 12; i++) {
+    const sx = (i * 29 + 7) % w;
+    const sy = (i * 13 + 3) % 35;
+    const twinkle = Math.sin(time * 3 + i * 1.7) * 0.5 + 0.5;
+    ctx.fillStyle = `rgba(255,255,255,${twinkle * 0.4})`;
+    ctx.fillRect(sx, sy, 1, 1);
+  }
+
+  // foreground vegetation sway (grass blades at bottom)
+  const grassX = -(camX * 0.9) % 20;
+  ctx.strokeStyle = 'rgba(60,130,60,0.25)';
+  ctx.lineWidth = 0.6;
+  for (let i = 0; i < Math.ceil(w / 10) + 2; i++) {
+    const gx = grassX + i * 10;
+    const sway = Math.sin(time * 2 + i * 0.7) * 2;
+    ctx.beginPath();
+    ctx.moveTo(gx, h - 42);
+    ctx.quadraticCurveTo(gx + sway, h - 50, gx + sway * 1.5, h - 55);
+    ctx.stroke();
+  }
+
   // weather particles
   if (bg.weatherType) {
     const wt = bg.weatherType;
-    for (let i = 0; i < 50; i++) {
+    const count = wt === 'snow' ? 70 : wt === 'rain' ? 80 : 50;
+    for (let i = 0; i < count; i++) {
       const seed = i * 137 + 42;
       const px = ((seed * 7 + time * (25 + i * 2.5) + camX * 0.5) % (w + 40)) - 20;
       const py = ((seed * 13 + time * (18 + i * 1.5)) % (h + 20)) - 10;
@@ -824,10 +881,20 @@ function drawBackground(ctx: CanvasRenderingContext2D, bg: BgTheme, camX: number
       } else if (wt === 'bubbles') {
         ctx.strokeStyle = `rgba(150,220,255,${0.3 + (i % 3) * 0.1})`;
         ctx.lineWidth = 0.3;
-        ctx.beginPath(); ctx.arc(px, py, 1 + i % 2, 0, Math.PI * 2); ctx.stroke();
+        const bubbleR = 1.5 + i % 3;
+        ctx.beginPath(); ctx.arc(px, py, bubbleR, 0, Math.PI * 2); ctx.stroke();
+        // bubble shine
+        ctx.fillStyle = `rgba(200,240,255,${0.15 + (i % 2) * 0.1})`;
+        ctx.beginPath(); ctx.arc(px - bubbleR * 0.3, py - bubbleR * 0.3, bubbleR * 0.3, 0, Math.PI * 2); ctx.fill();
       } else {
+        // rain with splashes
         ctx.fillStyle = `rgba(130,170,255,${0.3 + (i % 2) * 0.1})`;
-        ctx.fillRect(px, py, 0.5, 2 + i % 2);
+        ctx.fillRect(px, py, 0.5, 3 + i % 2);
+        // splash at bottom
+        if (py > h - 50 && py < h - 42) {
+          ctx.fillStyle = 'rgba(130,170,255,0.2)';
+          ctx.fillRect(px - 1, h - 43, 3, 1);
+        }
       }
     }
   }
@@ -880,6 +947,7 @@ export function RaccoonBanditsRun({ mode, levelIdx, onFinish, netSync, remoteNam
   const gRef = useRef<GameState | null>(null);
   const musicRef = useRef<MusicEngine | null>(null);
   const [musicOn, setMusicOn] = useState(true);
+  const [musicVol, setMusicVol] = useState(0.3);
   const timeRef = useRef(0);
 
   const initLevel = useCallback((idx: number, existingPlayers?: Player[]): GameState | null => {
@@ -911,7 +979,7 @@ export function RaccoonBanditsRun({ mode, levelIdx, onFinish, netSync, remoteNam
     const g = initLevel(levelIdx);
     if (!g) return;
     gRef.current = g;
-    if (!musicRef.current) musicRef.current = new MusicEngine();
+    if (!musicRef.current) { musicRef.current = new MusicEngine(); musicRef.current.volume = musicVol; }
 
     // network co-op handlers
     if (netSync) {
@@ -1290,6 +1358,9 @@ export function RaccoonBanditsRun({ mode, levelIdx, onFinish, netSync, remoteNam
     };
   }, [initLevel, levelIdx, onFinish, musicOn, mode, netSync, remoteName, kb]);
 
+  // sync volume changes
+  useEffect(() => { if (musicRef.current) musicRef.current.volume = musicVol; }, [musicVol]);
+
   // touch controls
   const handleTouch = useCallback((btn: string, down: boolean) => {
     if (!gRef.current) return;
@@ -1327,9 +1398,28 @@ export function RaccoonBanditsRun({ mode, levelIdx, onFinish, netSync, remoteNam
             : { width: '100%', aspectRatio: `${VW}/${VH}` }),
         }}
       />
-      <div style={{ position: 'absolute', top: 4, right: 4, display: 'flex', gap: 4 }}>
-        <button onClick={() => setMusicOn(m => !m)} style={{ fontSize: 14, padding: '2px 6px', background: '#333', color: '#fff', border: 'none', borderRadius: 4, cursor: 'pointer' }}>
+      <div style={{ position: 'absolute', top: 4, right: 4, display: 'flex', gap: 4, alignItems: 'center' }}>
+        <button onClick={() => {
+          if (musicRef.current) musicRef.current.volume = Math.max(0, musicVol - 0.1);
+          setMusicVol(v => Math.max(0, v - 0.1));
+        }} style={{ fontSize: 12, padding: '2px 5px', background: '#333', color: '#fff', border: 'none', borderRadius: 4, cursor: 'pointer', lineHeight: 1 }}>
+          −
+        </button>
+        <button onClick={() => {
+          // toggle music — also resumes AudioContext on first click
+          if (!musicRef.current) musicRef.current = new MusicEngine();
+          setMusicOn(m => {
+            if (m && musicRef.current) musicRef.current.stop();
+            return !m;
+          });
+        }} style={{ fontSize: 14, padding: '2px 6px', background: '#333', color: '#fff', border: 'none', borderRadius: 4, cursor: 'pointer' }}>
           {musicOn ? '🔊' : '🔇'}
+        </button>
+        <button onClick={() => {
+          if (musicRef.current) musicRef.current.volume = Math.min(1, musicVol + 0.1);
+          setMusicVol(v => Math.min(1, v + 0.1));
+        }} style={{ fontSize: 12, padding: '2px 5px', background: '#333', color: '#fff', border: 'none', borderRadius: 4, cursor: 'pointer', lineHeight: 1 }}>
+          +
         </button>
         <FullscreenButton full={fs.full} toggle={fs.toggle} />
       </div>

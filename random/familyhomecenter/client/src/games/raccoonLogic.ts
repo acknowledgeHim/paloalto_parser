@@ -391,11 +391,12 @@ function generateLevel(worldIdx: number, levelIdx: number): BuildResult {
     }
   }
 
-  // coin arcs over gaps
+  // coin arcs over gaps (only some gaps, fewer coins)
   for (const [gx, gw] of gaps) {
+    if (rand() < 0.4) continue; // skip some gaps
     const arcH = 3 + Math.floor(rand() * 2);
     const gRow = LEVEL_ROWS - 3;
-    for (let i = 0; i < gw; i++) {
+    for (let i = 0; i < gw; i += 2) {
       const coinY = gRow - arcH - Math.floor(Math.sin(Math.PI * i / Math.max(gw - 1, 1)) * 2);
       ents.push(spawnCoin(gx + i, coinY));
     }
@@ -450,7 +451,8 @@ function generateLevel(worldIdx: number, levelIdx: number): BuildResult {
           const tile = wd.bg === 'sky' ? Tile.CLOUD : Tile.PLATFORM;
           const r = gr - h;
           if (r > 0) placeRow(grid, px, r, len, tile);
-          for (let ci = 0; ci < len; ci++) ents.push(spawnCoin(px + ci, r - 1));
+          // fewer coins on platforms
+          if (rand() < 0.5) for (let ci = 0; ci < len; ci += 2) ents.push(spawnCoin(px + ci, r - 1));
           // sometimes enemy on platform
           if (rand() < 0.35) {
             const ek = wd.enemies[Math.floor(rand() * wd.enemies.length)];
@@ -637,8 +639,8 @@ function generateLevel(worldIdx: number, levelIdx: number): BuildResult {
             const ek2 = wd.enemies[Math.floor(rand() * wd.enemies.length)];
             ents.push(spawnEnemy(ek2, cursor + Math.floor(used / 2) + 3, gr - 1));
           }
-        } else {
-          for (let i = 0; i < 3; i++) ents.push(spawnCoin(cursor + 1 + i, gr - 2));
+        } else if (rand() < 0.5) {
+          ents.push(spawnCoin(cursor + 2, gr - 2));
         }
       }
     }
