@@ -516,20 +516,32 @@ function drawTile(ctx: CanvasRenderingContext2D, tile: Tile, x: number, y: numbe
       ctx.fillStyle = '#4a4a4a'; ctx.fillRect(x + 3, y + 3, 3, 3); ctx.fillRect(x + 9, y + 9, 3, 3);
       break;
     }
-    case Tile.PIPE_TL: case Tile.PIPE_TR: {
-      ctx.fillStyle = theme.pipeRim; ctx.fillRect(x, y, T, T);
-      ctx.fillStyle = theme.pipeA; ctx.fillRect(x + 1, y + 2, T - 2, T - 2);
+    case Tile.PIPE_TL: case Tile.PIPE_TR:
+    case Tile.WARP_PIPE_TL: case Tile.WARP_PIPE_TR: {
+      // garbage can lid
+      ctx.fillStyle = '#666'; ctx.fillRect(x, y, T, T);
+      ctx.fillStyle = '#777'; ctx.fillRect(x + 1, y + 1, T - 2, 3);
+      // lid handle
+      ctx.fillStyle = '#888'; ctx.fillRect(x + 5, y, 6, 2);
+      ctx.fillStyle = '#999'; ctx.fillRect(x + 6, y, 4, 1);
+      // body top
+      ctx.fillStyle = '#555'; ctx.fillRect(x + 1, y + 4, T - 2, T - 4);
       // rim highlight
-      ctx.fillStyle = 'rgba(255,255,255,0.15)'; ctx.fillRect(x + 1, y, T - 2, 2);
-      // rim shadow
-      ctx.fillStyle = 'rgba(0,0,0,0.1)'; ctx.fillRect(x, y + T - 1, T, 1);
+      ctx.fillStyle = 'rgba(255,255,255,0.12)'; ctx.fillRect(x + 2, y + 4, T - 4, 1);
+      // shadow
+      ctx.fillStyle = 'rgba(0,0,0,0.15)'; ctx.fillRect(x + T - 3, y + 4, 2, T - 4);
       break;
     }
     case Tile.PIPE_L: case Tile.PIPE_R: {
-      ctx.fillStyle = theme.pipeA; ctx.fillRect(x + 2, y, T - 4, T);
-      ctx.fillStyle = theme.pipeB; ctx.fillRect(x + 2, y, 3, T);
-      ctx.fillStyle = 'rgba(255,255,255,0.1)'; ctx.fillRect(x + 3, y, 1, T);
-      ctx.fillStyle = 'rgba(0,0,0,0.1)'; ctx.fillRect(x + T - 3, y, 1, T);
+      // garbage can body
+      ctx.fillStyle = '#555'; ctx.fillRect(x + 2, y, T - 4, T);
+      ctx.fillStyle = '#4a4a4a'; ctx.fillRect(x + 2, y, 2, T);
+      // vertical ridges
+      ctx.fillStyle = '#606060'; ctx.fillRect(x + 5, y, 1, T); ctx.fillRect(x + 9, y, 1, T);
+      // highlight
+      ctx.fillStyle = 'rgba(255,255,255,0.08)'; ctx.fillRect(x + 6, y, 1, T);
+      // shadow
+      ctx.fillStyle = 'rgba(0,0,0,0.12)'; ctx.fillRect(x + T - 3, y, 1, T);
       break;
     }
     case Tile.STONE: {
@@ -617,18 +629,6 @@ function drawTile(ctx: CanvasRenderingContext2D, tile: Tile, x: number, y: numbe
       ctx.fillStyle = theme.grassTop; ctx.fill();
       ctx.fillStyle = 'rgba(255,255,255,0.1)';
       ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + T, y + T); ctx.lineTo(x + T - 2, y + T); ctx.lineTo(x, y + 2); ctx.fill();
-      break;
-    }
-    case Tile.WARP_PIPE_TL: case Tile.WARP_PIPE_TR: {
-      // garbage can warp — darker than normal pipe, with an arrow indicator
-      ctx.fillStyle = '#555'; ctx.fillRect(x, y, T, T);
-      ctx.fillStyle = '#666'; ctx.fillRect(x + 1, y + 2, T - 2, T - 2);
-      ctx.fillStyle = '#777'; ctx.fillRect(x + 1, y, T - 2, 2);
-      // down arrow to indicate you can enter
-      ctx.fillStyle = '#ff0';
-      ctx.beginPath();
-      ctx.moveTo(x + T / 2 - 3, y + 5); ctx.lineTo(x + T / 2 + 3, y + 5);
-      ctx.lineTo(x + T / 2, y + 10); ctx.closePath(); ctx.fill();
       break;
     }
   }

@@ -67,6 +67,7 @@ export type ItemKind = 'trash_bag' | 'goggles' | 'mask' | 'tail_leaf' | 'oneup';
 export type EnemyKind =
   'rat' | 'cat' | 'possum' | 'crow' | 'snake' | 'bat' | 'crab' |
   'scorpion' | 'yeti' | 'monkey' | 'fish' | 'eagle' | 'turtle' | 'shell' |
+  'skunk' | 'garbage' |
   'snowball' | 'coconut' |
   'boss_trash' | 'boss_scrap' | 'boss_pharaoh' | 'boss_bear' |
   'boss_ape' | 'boss_kraken' | 'boss_storm';
@@ -155,6 +156,8 @@ const ENEMY_DEFS: Record<string, { w: number; h: number; hp: number; speed: numb
   eagle:        { w: 18, h: 14, hp: 1, speed: 0,   activateRange: 7 },
   turtle:       { w: 14, h: 14, hp: 1, speed: 1.5, activateRange: 999 },
   shell:        { w: 14, h: 10, hp: 99, speed: 0,  activateRange: 999 },
+  skunk:        { w: 16, h: 14, hp: 2, speed: 0,   activateRange: 8 },
+  garbage:      { w: 10, h: 8,  hp: 1, speed: 4.0, activateRange: 999 },
   snowball:     { w: 8,  h: 8,  hp: 1, speed: 5.0, activateRange: 999 },
   coconut:      { w: 8,  h: 8,  hp: 1, speed: 4.0, activateRange: 999 },
   boss_trash:   { w: 28, h: 28, hp: 5, speed: 2.0, activateRange: 999 },
@@ -466,7 +469,10 @@ function generateLevel(worldIdx: number, levelIdx: number): BuildResult {
       case 'pipe': {
         const h = 2 + Math.floor(rand() * 3);
         if (cursor + 2 < W) placePipe(grid, cursor, gr, h);
-        if (rand() < 0.5 + diff * 0.05) {
+        if (rand() < 0.35 + diff * 0.05) {
+          const skunkRow = gr - 1 - h;
+          if (skunkRow >= 0) ents.push(spawnEnemy('skunk', cursor, skunkRow));
+        } else if (rand() < 0.5 + diff * 0.05) {
           const ek = wd.enemies[Math.floor(rand() * wd.enemies.length)];
           ents.push(spawnEnemy(ek, cursor + 3, gr - 1));
         }
@@ -477,6 +483,10 @@ function generateLevel(worldIdx: number, levelIdx: number): BuildResult {
         const h = 3;
         if (cursor + 2 < W) {
           placeWarpPipe(grid, cursor, gr, h);
+          if (rand() < 0.3) {
+            const skunkRow = gr - 1 - h;
+            if (skunkRow >= 0) ents.push(spawnEnemy('skunk', cursor, skunkRow));
+          }
 
           // decide warp type
           const warpTypes: WarpDef['type'][] = ['underwater', 'sky', 'coins', 'powerup', 'backwards'];
@@ -911,8 +921,27 @@ export function stepPlayer(p: Player, input: Input, level: Level, dt: number): {
   if (p.vy > maxFall) p.vy = maxFall;
 
   resolveX(p, level, dt);
+
+  // save vy before resolveY (which zeroes it on ceiling hit)
+  const vyBeforeResolve = p.vy;
+  const yBeforeResolve = p.y;
+
   const landed = resolveY(p, level, dt);
   p.onGround = landed;
+
+  // head bump: if player was moving up and resolveY pushed them down (hit ceiling)
+  if (vyBeforeResolve < -0.5) {
+    const movedY = yBeforeResolve + vyBeforeResolve * dt;
+    const headTy = Math.floor(movedY / T);
+    const headLx = Math.floor(p.x / T);
+    const headRx = Math.floor((p.x + p.w - 1) / T);
+    for (let tx = headLx; tx <= headRx; tx++) {
+      const ht = tileAt(level, tx, headTy);
+      if (ht === Tile.QUESTION || ht === Tile.POWERUP_BOX || ht === Tile.BRICK) {
+        hitBlocks.push([tx, headTy]);
+      }
+    }
+  }
 
   // cloud break timer
   if (p.onGround && level.cloudTimers) {
@@ -923,18 +952,6 @@ export function stepPlayer(p: Player, input: Input, level: Level, dt: number): {
       const ct = (level.cloudTimers.get(key) ?? 0) + dt;
       level.cloudTimers.set(key, ct);
       if (ct > 1.5) { level.tiles[fty][ftx] = Tile.AIR; level.cloudTimers.delete(key); }
-    }
-  }
-
-  // head bump → hit block
-  const headTy = Math.floor(p.y / T);
-  const headLx = Math.floor(p.x / T);
-  const headRx = Math.floor((p.x + p.w - 1) / T);
-  for (let tx = headLx; tx <= headRx; tx++) {
-    const ht = tileAt(level, tx, headTy);
-    if (ht === Tile.QUESTION || ht === Tile.POWERUP_BOX || ht === Tile.BRICK) {
-      const prevVy = p.vy + GRAVITY * T * gravMul * dt;
-      if (prevVy < -1) hitBlocks.push([tx, headTy]);
     }
   }
 
@@ -1101,6 +1118,16 @@ export function stepEntity(e: Entity, level: Level, players: Player[], dt: numbe
       e.y += e.vy * dt;
       if (e.y > e.startY) { e.y = e.startY; e.vy = 0; }
       break;
+    case 'skunk':
+      e.facing = pDirX >= 0 ? 'right' : 'left';
+      if (distP < e.activateRange && nearP && Math.floor(e.timer * 0.6) !== Math.floor((e.timer - dt) * 0.6)) {
+        const gb = spawnEnemy('garbage', Math.floor(e.x / T), Math.floor(e.y / T));
+        gb.vx = pDirX * ENEMY_DEFS.garbage.speed * T;
+        gb.vy = -4 * T;
+        level.entities.push(gb);
+      }
+      break;
+    case 'garbage':
     case 'snowball': case 'coconut':
       e.vy += GRAVITY * T * 0.5 * dt;
       e.x += e.vx * dt; e.y += e.vy * dt;
@@ -1144,7 +1171,7 @@ export function checkPlayerEntity(p: Player, e: Entity): 'stomp' | 'hurt' | 'col
     if (e.held) return null;
     const esk = e.subKind as EnemyKind;
     if (esk === 'shell' && !e.shellMoving) return 'collect';
-    if (esk === 'snowball' || esk === 'coconut') {
+    if (esk === 'snowball' || esk === 'coconut' || esk === 'garbage') {
       return (p.hurtTimer <= 0 && p.invTimer <= 0) ? 'hurt' : null;
     }
     if (p.starTimer > 0) return 'stomp';

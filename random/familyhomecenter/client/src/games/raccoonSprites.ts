@@ -225,6 +225,8 @@ export function drawEnemySprite(
     case 'eagle': drawEagle(c, w, h); break;
     case 'turtle': drawTurtle(c, w, h); break;
     case 'shell': drawShell(c, w, h); break;
+    case 'skunk': drawSkunk(c, w, h); break;
+    case 'garbage': drawProjectile(c, w, h, '#6a7a40'); break;
     case 'snowball': drawProjectile(c, w, h, '#dde8f0'); break;
     case 'coconut': drawProjectile(c, w, h, '#a07040'); break;
     default:
@@ -516,6 +518,37 @@ function drawShell(c: C, w: number, h: number) {
   c.strokeStyle = '#c89860'; c.lineWidth = w * 0.025;
   c.beginPath(); c.ellipse(w * 0.5, h * 0.5, w * 0.42, h * 0.38, 0, 0, Math.PI * 2); c.stroke();
   c.fillStyle = 'rgba(255,255,255,0.12)'; elli(c, w * 0.4, h * 0.3, w * 0.2, h * 0.12);
+}
+
+function drawSkunk(c: C, w: number, h: number) {
+  const cx = w * 0.5;
+  // body — black
+  c.fillStyle = '#222'; elli(c, cx, h * 0.6, w * 0.35, h * 0.28);
+  // white stripe down the back
+  c.fillStyle = '#eee';
+  c.beginPath(); c.moveTo(cx - w * 0.06, h * 0.15); c.lineTo(cx + w * 0.06, h * 0.15);
+  c.lineTo(cx + w * 0.08, h * 0.85); c.lineTo(cx - w * 0.08, h * 0.85); c.closePath(); c.fill();
+  // head
+  c.fillStyle = '#222'; circ(c, cx, h * 0.3, w * 0.2);
+  // white face stripe
+  c.fillStyle = '#eee';
+  c.beginPath(); c.moveTo(cx - w * 0.04, h * 0.12); c.lineTo(cx + w * 0.04, h * 0.12);
+  c.lineTo(cx + w * 0.03, h * 0.35); c.lineTo(cx - w * 0.03, h * 0.35); c.closePath(); c.fill();
+  // eyes
+  c.fillStyle = '#f44'; circ(c, cx - w * 0.1, h * 0.28, w * 0.05);
+  circ(c, cx + w * 0.1, h * 0.28, w * 0.05);
+  // big bushy tail — arced up
+  c.fillStyle = '#222';
+  c.beginPath(); c.moveTo(cx + w * 0.1, h * 0.5);
+  c.quadraticCurveTo(cx + w * 0.45, h * 0.1, cx + w * 0.15, h * 0.08);
+  c.quadraticCurveTo(cx + w * 0.35, h * 0.3, cx + w * 0.05, h * 0.55); c.closePath(); c.fill();
+  // tail white stripe
+  c.fillStyle = '#eee';
+  c.beginPath(); c.moveTo(cx + w * 0.1, h * 0.48);
+  c.quadraticCurveTo(cx + w * 0.38, h * 0.18, cx + w * 0.17, h * 0.13);
+  c.quadraticCurveTo(cx + w * 0.32, h * 0.3, cx + w * 0.08, h * 0.5); c.closePath(); c.fill();
+  // nose
+  c.fillStyle = '#f88'; circ(c, cx, h * 0.35, w * 0.04);
 }
 
 function drawProjectile(c: C, w: number, h: number, color: string) {
