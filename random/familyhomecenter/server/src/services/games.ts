@@ -115,6 +115,14 @@ export const GAMES: Game[] = [
     blurb:
       'A side-scrolling platformer — run, jump and stomp through 7 worlds (56 levels!) as a raccoon bandit! Suburbs, junkyard, desert, frozen tundra, jungle, ocean and sky — each with unique enemies and a boss. Power-ups, chiptune music, and play online co-op from two different screens!',
   },
+  {
+    id: 'town-sim',
+    emoji: '🚒',
+    name: 'Town Sim',
+    stars: 20,
+    blurb:
+      'Drive through a 3D town! Choose the Fire Department to answer emergency calls — race the fire truck through streets with working traffic lights, street signs, and other cars. Follow the map, hit the siren, and save the town!',
+  },
 ];
 
 export const gameOf = (id: string) => GAMES.find((g) => g.id === id);
