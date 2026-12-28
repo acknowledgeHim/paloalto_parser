@@ -137,7 +137,7 @@ interface AICar {
   onHighway: boolean;
 }
 
-const CAR_COUNT = 60;
+const CAR_COUNT = 40;
 
 function generateAICars(): AICar[] {
   const rand = seededRng(777);
@@ -178,13 +178,13 @@ function generateAICars(): AICar[] {
   const hwyOut = GRID * BLOCK + HWY_MARGIN_GEN;
   const hwySides: Array<{ x: number; z: number; dir: AICar['direction'] }[]> = [
     // south edge going east
-    Array.from({ length: 10 }, (_, i) => ({ x: hwyIn + (hwyOut - hwyIn) * (i + 0.5) / 10, z: hwyIn - 2, dir: 'e' as const })),
+    Array.from({ length: 5 }, (_, i) => ({ x: hwyIn + (hwyOut - hwyIn) * (i + 0.5) / 5, z: hwyIn - 2, dir: 'e' as const })),
     // east edge going north
-    Array.from({ length: 10 }, (_, i) => ({ x: hwyOut + 2, z: hwyIn + (hwyOut - hwyIn) * (i + 0.5) / 10, dir: 'n' as const })),
+    Array.from({ length: 5 }, (_, i) => ({ x: hwyOut + 2, z: hwyIn + (hwyOut - hwyIn) * (i + 0.5) / 5, dir: 'n' as const })),
     // north edge going west
-    Array.from({ length: 10 }, (_, i) => ({ x: hwyIn + (hwyOut - hwyIn) * (i + 0.5) / 10, z: hwyOut + 2, dir: 'w' as const })),
+    Array.from({ length: 5 }, (_, i) => ({ x: hwyIn + (hwyOut - hwyIn) * (i + 0.5) / 5, z: hwyOut + 2, dir: 'w' as const })),
     // west edge going south
-    Array.from({ length: 10 }, (_, i) => ({ x: hwyIn - 2, z: hwyIn + (hwyOut - hwyIn) * (i + 0.5) / 10, dir: 's' as const })),
+    Array.from({ length: 5 }, (_, i) => ({ x: hwyIn - 2, z: hwyIn + (hwyOut - hwyIn) * (i + 0.5) / 5, dir: 's' as const })),
   ];
   for (const side of hwySides) {
     for (const sp of side) {
@@ -477,144 +477,134 @@ export function TownSim({ role, playerCar, onQuit }: { role: 'fire' | 'free'; pl
       scene.add(signMesh);
     }
 
-    // ── buildings ────────────────────────────────────────────
+    // ── buildings (canvas-textured for performance) ─────────
     const buildingData = generateBuildings();
+
+    function makeBuildingTexture(width: number, height: number, bColor: number, hasDoor: boolean, seed: number): THREE.CanvasTexture {
+      const pxPerMeter = 16;
+      const cw = Math.round(width * pxPerMeter);
+      const ch = Math.round(height * pxPerMeter);
+      const c = document.createElement('canvas');
+      c.width = Math.max(cw, 4); c.height = Math.max(ch, 4);
+      const ctx = c.getContext('2d')!;
+      // wall color
+      const r = (bColor >> 16) & 0xff, g2 = (bColor >> 8) & 0xff, bl = bColor & 0xff;
+      ctx.fillStyle = `rgb(${r},${g2},${bl})`;
+      ctx.fillRect(0, 0, cw, ch);
+      // subtle brick lines
+      ctx.strokeStyle = `rgba(0,0,0,0.08)`;
+      ctx.lineWidth = 1;
+      for (let row = 0; row < ch; row += 6) {
+        ctx.beginPath(); ctx.moveTo(0, row); ctx.lineTo(cw, row); ctx.stroke();
+        const off = (Math.floor(row / 6) % 2) * 8;
+        for (let col = off; col < cw; col += 16) {
+          ctx.beginPath(); ctx.moveTo(col, row); ctx.lineTo(col, row + 6); ctx.stroke();
+        }
+      }
+      // windows
+      const rng = seededRng(seed);
+      const floors = Math.floor(height / 3.5);
+      const winsPerRow = Math.max(1, Math.floor(width / 3));
+      const winW = Math.round(1 * pxPerMeter);
+      const winH = Math.round(1.2 * pxPerMeter);
+      for (let f = 0; f < floors; f++) {
+        const wy = ch - Math.round((2 + f * 3.5) * pxPerMeter) - winH / 2;
+        for (let wi = 0; wi < winsPerRow; wi++) {
+          const wx = Math.round((1.5 + wi * (width - 2) / Math.max(winsPerRow, 1)) * pxPerMeter) - winW / 2;
+          const lit = rng() < 0.6;
+          // frame
+          ctx.fillStyle = '#ddddcc';
+          ctx.fillRect(wx - 2, wy - 2, winW + 4, winH + 4);
+          // glass
+          ctx.fillStyle = lit ? '#88bbdd' : '#334455';
+          ctx.fillRect(wx, wy, winW, winH);
+          // cross divider
+          ctx.fillStyle = '#ddddcc';
+          ctx.fillRect(wx, wy + winH / 2 - 1, winW, 2);
+          ctx.fillRect(wx + winW / 2 - 1, wy, 2, winH);
+          // sill
+          ctx.fillStyle = '#ccccbb';
+          ctx.fillRect(wx - 3, wy + winH, winW + 6, 3);
+          // warm glow
+          if (lit && rng() < 0.3) {
+            ctx.fillStyle = 'rgba(255,220,160,0.15)';
+            ctx.fillRect(wx - 4, wy - 4, winW + 8, winH + 8);
+          }
+        }
+      }
+      // door (front face only)
+      if (hasDoor) {
+        const doorW = Math.round(1.2 * pxPerMeter);
+        const doorH = Math.round(2.4 * pxPerMeter);
+        const dx = Math.round(cw / 2 - doorW / 2);
+        const dy = ch - doorH;
+        const doorColors = ['#553311', '#664422', '#443322', '#882222', '#224466'];
+        ctx.fillStyle = '#888877';
+        ctx.fillRect(dx - 3, dy - 3, doorW + 6, doorH + 3);
+        ctx.fillStyle = doorColors[Math.floor(rng() * doorColors.length)];
+        ctx.fillRect(dx, dy, doorW, doorH);
+        // panels
+        ctx.fillStyle = 'rgba(0,0,0,0.12)';
+        ctx.fillRect(dx + 3, dy + 3, doorW / 2 - 5, doorH / 2 - 5);
+        ctx.fillRect(dx + doorW / 2 + 2, dy + 3, doorW / 2 - 5, doorH / 2 - 5);
+        ctx.fillRect(dx + 3, dy + doorH / 2 + 2, doorW / 2 - 5, doorH / 2 - 5);
+        ctx.fillRect(dx + doorW / 2 + 2, dy + doorH / 2 + 2, doorW / 2 - 5, doorH / 2 - 5);
+        // handle
+        ctx.fillStyle = '#ccaa44';
+        ctx.beginPath();
+        ctx.arc(dx + doorW * 0.75, dy + doorH * 0.55, 3, 0, Math.PI * 2);
+        ctx.fill();
+        // step
+        ctx.fillStyle = '#999999';
+        ctx.fillRect(dx - 5, ch - 3, doorW + 10, 3);
+      }
+      const tex = new THREE.CanvasTexture(c);
+      tex.minFilter = THREE.LinearFilter;
+      return tex;
+    }
+
     for (const b of buildingData) {
-      // main body
+      const bSeed = Math.floor(b.x * 100 + b.z);
+      // 6 faces of a BoxGeometry: +x, -x, +y, -y, +z, -z
+      const frontTex = makeBuildingTexture(b.w, b.h, b.color, true, bSeed);
+      const backTex = makeBuildingTexture(b.w, b.h, b.color, false, bSeed + 1);
+      const leftTex = makeBuildingTexture(b.d, b.h, b.color, false, bSeed + 2);
+      const rightTex = makeBuildingTexture(b.d, b.h, b.color, false, bSeed + 3);
+      const roofMat2 = new THREE.MeshLambertMaterial({ color: b.roofColor });
+      const wallBase = new THREE.MeshLambertMaterial({ color: b.color });
+
+      const materials = [
+        new THREE.MeshLambertMaterial({ map: rightTex }),  // +x
+        new THREE.MeshLambertMaterial({ map: leftTex }),   // -x
+        roofMat2,                                           // +y (top)
+        wallBase,                                           // -y (bottom)
+        new THREE.MeshLambertMaterial({ map: backTex }),    // +z
+        new THREE.MeshLambertMaterial({ map: frontTex }),   // -z (front)
+      ];
       const geo = new THREE.BoxGeometry(b.w, b.h, b.d);
-      const mat = new THREE.MeshLambertMaterial({ color: b.color });
-      const mesh = new THREE.Mesh(geo, mat);
+      const mesh = new THREE.Mesh(geo, materials);
       mesh.position.set(b.x + b.w / 2, b.h / 2, b.z + b.d / 2);
       mesh.castShadow = true;
       mesh.receiveShadow = true;
       scene.add(mesh);
 
-      // windows with frames, sills, and curtains
-      const winLitMat = new THREE.MeshBasicMaterial({ color: 0x88bbdd, transparent: true, opacity: 0.8 });
-      const winDarkMat = new THREE.MeshBasicMaterial({ color: 0x334455 });
-      const winFrameMat = new THREE.MeshLambertMaterial({ color: 0xddddcc });
-      const sillMat = new THREE.MeshLambertMaterial({ color: 0xccccbb });
-      const winRand = seededRng(Math.floor(b.x * 100 + b.z));
-      const floors = Math.floor(b.h / 3.5);
-
-      function addWindow(wx: number, wy: number, faceZ: number, rotY: number) {
-        const lit = winRand() < 0.6;
-        const glassMat = lit ? winLitMat : winDarkMat;
-        // glass pane
-        const glass = new THREE.Mesh(new THREE.PlaneGeometry(1, 1.2), glassMat);
-        glass.position.set(wx, wy, faceZ);
-        glass.rotation.y = rotY;
-        scene.add(glass);
-        // frame (4 edges)
-        const frameColor = 0xddddcc;
-        const fMat = new THREE.MeshLambertMaterial({ color: frameColor });
-        const offset = rotY === 0 ? -0.02 : rotY === Math.PI ? 0.02 : 0;
-        const faceDir = rotY === 0 ? -1 : 1;
-        // top frame
-        const ft = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.08, 0.06), fMat);
-        ft.position.set(wx, wy + 0.64, faceZ + offset);
-        scene.add(ft);
-        // bottom frame / sill
-        const sill = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.06, 0.15), sillMat);
-        sill.position.set(wx, wy - 0.64, faceZ + faceDir * -0.05);
-        scene.add(sill);
-        // side frames
-        for (const sx of [-0.55, 0.55]) {
-          const fs = new THREE.Mesh(new THREE.BoxGeometry(0.06, 1.3, 0.06), fMat);
-          fs.position.set(wx + sx, wy, faceZ + offset);
-          scene.add(fs);
-        }
-        // cross divider
-        const cross = new THREE.Mesh(new THREE.BoxGeometry(1, 0.04, 0.04), fMat);
-        cross.position.set(wx, wy, faceZ + offset);
-        scene.add(cross);
-        // warm glow for lit windows at night
-        if (lit && winRand() < 0.3) {
-          const glow = new THREE.PointLight(0xffddaa, 0.3, 5);
-          glow.position.set(wx, wy, faceZ + faceDir * -0.5);
-          scene.add(glow);
-        }
-      }
-
-      for (let f = 0; f < floors; f++) {
-        const wy = 2 + f * 3.5;
-        // front and back windows
-        const winsPerSide = Math.max(1, Math.floor(b.w / 3));
-        for (let wi = 0; wi < winsPerSide; wi++) {
-          const wx = b.x + 1.5 + wi * (b.w - 2) / Math.max(winsPerSide, 1);
-          addWindow(wx, wy, b.z - 0.01, 0);
-          addWindow(wx, wy, b.z + b.d + 0.01, Math.PI);
-        }
-        // side windows
-        const winsPerDepth = Math.max(1, Math.floor(b.d / 3));
-        for (let wi = 0; wi < winsPerDepth; wi++) {
-          const wz = b.z + 1.5 + wi * (b.d - 2) / Math.max(winsPerDepth, 1);
-          // left side
-          const glassL = new THREE.Mesh(new THREE.PlaneGeometry(1, 1.2), winRand() < 0.6 ? winLitMat : winDarkMat);
-          glassL.position.set(b.x - 0.01, wy, wz);
-          glassL.rotation.y = Math.PI / 2;
-          scene.add(glassL);
-          // right side
-          const glassR = new THREE.Mesh(new THREE.PlaneGeometry(1, 1.2), winRand() < 0.6 ? winLitMat : winDarkMat);
-          glassR.position.set(b.x + b.w + 0.01, wy, wz);
-          glassR.rotation.y = -Math.PI / 2;
-          scene.add(glassR);
-        }
-      }
-
-      // door with frame and handle
-      const doorColors = [0x553311, 0x664422, 0x443322, 0x882222, 0x224466];
-      const dColor = doorColors[Math.floor(winRand() * doorColors.length)];
-      const doorMat2 = new THREE.MeshLambertMaterial({ color: dColor });
-      const door = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 2.4), doorMat2);
-      door.position.set(b.x + b.w / 2, 1.2, b.z - 0.01);
-      scene.add(door);
-      // door frame
-      const dFrameMat = new THREE.MeshLambertMaterial({ color: 0x888877 });
-      const dFrameT = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.1, 0.08), dFrameMat);
-      dFrameT.position.set(b.x + b.w / 2, 2.45, b.z - 0.02);
-      scene.add(dFrameT);
-      for (const sx of [-0.7, 0.7]) {
-        const dFrameS = new THREE.Mesh(new THREE.BoxGeometry(0.08, 2.5, 0.08), dFrameMat);
-        dFrameS.position.set(b.x + b.w / 2 + sx, 1.2, b.z - 0.02);
-        scene.add(dFrameS);
-      }
-      // door handle
-      const handleMat = new THREE.MeshLambertMaterial({ color: 0xccaa44 });
-      const dHandle = new THREE.Mesh(new THREE.SphereGeometry(0.06), handleMat);
-      dHandle.position.set(b.x + b.w / 2 + 0.4, 1.1, b.z - 0.03);
-      scene.add(dHandle);
-      // door step
-      const stepMat = new THREE.MeshLambertMaterial({ color: 0x999999 });
-      const step = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.12, 0.6), stepMat);
-      step.position.set(b.x + b.w / 2, 0.06, b.z - 0.3);
-      scene.add(step);
-
-      // roof edge
-      const roofGeo = new THREE.BoxGeometry(b.w + 0.3, 0.3, b.d + 0.3);
-      const roofMat = new THREE.MeshLambertMaterial({ color: b.roofColor });
-      const roof = new THREE.Mesh(roofGeo, roofMat);
-      roof.position.set(b.x + b.w / 2, b.h + 0.15, b.z + b.d / 2);
-      roof.castShadow = true;
+      // roof overhang
+      const roofGeo = new THREE.BoxGeometry(b.w + 0.3, 0.2, b.d + 0.3);
+      const roof = new THREE.Mesh(roofGeo, roofMat2);
+      roof.position.set(b.x + b.w / 2, b.h + 0.1, b.z + b.d / 2);
       scene.add(roof);
 
-      // awning on some buildings
+      // awning
       if (b.hasAwning) {
-        const awnGeo = new THREE.BoxGeometry(b.w * 0.6, 0.1, 1.5);
         const awnColors = [0xcc4444, 0x4444cc, 0x44aa44, 0xccaa44, 0xcc8844];
-        const awnColor = awnColors[Math.floor(winRand() * awnColors.length)];
+        const awnRng = seededRng(bSeed + 10);
+        const awnColor = awnColors[Math.floor(awnRng() * awnColors.length)];
+        const awnGeo = new THREE.BoxGeometry(b.w * 0.6, 0.1, 1.5);
         const awnMat = new THREE.MeshLambertMaterial({ color: awnColor });
         const awn = new THREE.Mesh(awnGeo, awnMat);
         awn.position.set(b.x + b.w / 2, 2.8, b.z - 0.75);
         awn.castShadow = true;
         scene.add(awn);
-        // awning stripes
-        const stripeMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
-        for (let si = 0; si < 3; si++) {
-          const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.11, 1.5), stripeMat);
-          stripe.position.set(b.x + b.w / 2 - b.w * 0.2 + si * b.w * 0.2, 2.81, b.z - 0.75);
-          scene.add(stripe);
-        }
       }
     }
 
@@ -1012,7 +1002,7 @@ export function TownSim({ role, playerCar, onQuit }: { role: 'fire' | 'free'; pl
     const treeRand = seededRng(123);
     const trunkMat = new THREE.MeshLambertMaterial({ color: 0x664422 });
     const leafMat = new THREE.MeshLambertMaterial({ color: 0x228833 });
-    for (let i = 0; i < 400; i++) {
+    for (let i = 0; i < 200; i++) {
       const tx = treeRand() * TOWN_SIZE;
       const tz = treeRand() * TOWN_SIZE;
       // only place on sidewalks near roads
@@ -1233,7 +1223,7 @@ export function TownSim({ role, playerCar, onQuit }: { role: 'fire' | 'free'; pl
     }
 
     // spawn people
-    for (let i = 0; i < 120; i++) {
+    for (let i = 0; i < 60; i++) {
       const pos = randomSidewalkPos();
       const mesh = buildPersonMesh();
       mesh.position.set(pos.x, 0, pos.z);
@@ -1247,7 +1237,7 @@ export function TownSim({ role, playerCar, onQuit }: { role: 'fire' | 'free'; pl
       });
     }
     // spawn pets (dogs and cats)
-    for (let i = 0; i < 30; i++) {
+    for (let i = 0; i < 15; i++) {
       const pos = randomSidewalkPos();
       const type = pedRand() < 0.6 ? 'dog' as const : 'cat' as const;
       const mesh = buildAnimalMesh(type);
@@ -1262,7 +1252,7 @@ export function TownSim({ role, playerCar, onQuit }: { role: 'fire' | 'free'; pl
       });
     }
     // birds and squirrels
-    for (let i = 0; i < 50; i++) {
+    for (let i = 0; i < 25; i++) {
       const type = pedRand() < 0.6 ? 'bird' as const : 'squirrel' as const;
       const pos = randomSidewalkPos();
       const mesh = buildAnimalMesh(type);
@@ -1827,7 +1817,7 @@ export function TownSim({ role, playerCar, onQuit }: { role: 'fire' | 'free'; pl
       renderer.dispose();
       mount.removeChild(renderer.domElement);
     };
-  }, [role, handleKey]);
+  }, [role, playerCar, handleKey]);
 
   return (
     <div style={{ position: 'relative', width: '100%', height: '100vh', background: '#000' }}>
