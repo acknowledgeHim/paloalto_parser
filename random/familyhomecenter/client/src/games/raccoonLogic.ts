@@ -482,7 +482,7 @@ function generateLevel(worldIdx: number, levelIdx: number): BuildResult {
         break;
       }
       case 'pipe': {
-        const h = 2 + Math.floor(rand() * 3);
+        const h = 2;
         if (cursor + 2 < W) placePipe(grid, cursor, gr, h);
         if (rand() < (0.35 + diff * 0.05) * dm) {
           const skunkRow = gr - 1 - h;
@@ -495,7 +495,7 @@ function generateLevel(worldIdx: number, levelIdx: number): BuildResult {
         break;
       }
       case 'warp': {
-        const h = 3;
+        const h = 2;
         if (cursor + 2 < W) {
           placeWarpPipe(grid, cursor, gr, h);
           if (rand() < 0.3 * dm) {
