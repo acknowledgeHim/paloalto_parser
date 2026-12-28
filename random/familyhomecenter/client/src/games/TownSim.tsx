@@ -399,46 +399,54 @@ export function TownSim({ role, onQuit }: { role: 'fire' | 'free'; onQuit: () =>
     const tlMeshes: Array<{ group: THREE.Group; redNS: THREE.Mesh; yellowNS: THREE.Mesh; greenNS: THREE.Mesh;
       redEW: THREE.Mesh; yellowEW: THREE.Mesh; greenEW: THREE.Mesh }> = [];
 
-    const tlOffMat = new THREE.MeshBasicMaterial({ color: 0x222222 });
+    const tlOffMat = new THREE.MeshBasicMaterial({ color: 0x331111 });
+    const tlRedMat = new THREE.MeshBasicMaterial({ color: 0xff0000 });
+    const tlYellowMat = new THREE.MeshBasicMaterial({ color: 0xffcc00 });
+    const tlGreenMat = new THREE.MeshBasicMaterial({ color: 0x00ff00 });
+    const tlLightGeo = new THREE.SphereGeometry(0.22, 8, 8);
 
     for (const tl of trafficLights) {
       const group = new THREE.Group();
 
-      // create light housing for each corner
-      for (const [ox, oz, rotY] of [[1, 1, 0], [-1, 1, Math.PI / 2], [-1, -1, Math.PI], [1, -1, -Math.PI / 2]] as const) {
+      // poles at corners
+      for (const [ox, oz] of [[1, 1], [-1, 1], [-1, -1], [1, -1]] as const) {
         const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 4.5), poleMat);
         pole.position.set(tl.x + ox * (ROAD_W / 2 + 0.5), 2.25, tl.z + oz * (ROAD_W / 2 + 0.5));
         group.add(pole);
-
-        // arm extending over road
-        const arm = new THREE.Mesh(new THREE.BoxGeometry(3, 0.15, 0.15), poleMat);
-        arm.position.set(tl.x + ox * (ROAD_W / 2 + 0.5 - 1.5), 4.5, tl.z + oz * (ROAD_W / 2 + 0.5));
-        arm.rotation.y = rotY;
-        group.add(arm);
       }
 
-      // light housings (simplified: one per direction)
-      function makeLightBox(px: number, pz: number, _rotY: number) {
-        const housing = new THREE.Mesh(new THREE.BoxGeometry(0.5, 1.2, 0.5), new THREE.MeshLambertMaterial({ color: 0x222222 }));
+      // make a traffic light box facing a direction
+      function makeLightBox(px: number, pz: number, faceX: number, faceZ: number) {
+        // housing
+        const housing = new THREE.Mesh(new THREE.BoxGeometry(0.6, 1.5, 0.4), new THREE.MeshLambertMaterial({ color: 0x222222 }));
         housing.position.set(px, 4, pz);
+        housing.lookAt(px + faceX, 4, pz + faceZ);
         group.add(housing);
 
-        const rl = new THREE.Mesh(new THREE.SphereGeometry(0.15), tlOffMat.clone());
-        rl.position.set(px, 4.3, pz);
+        // light bulbs on the front face
+        const rl = new THREE.Mesh(tlLightGeo, tlOffMat.clone());
+        rl.position.set(px + faceX * 0.21, 4.4, pz + faceZ * 0.21);
         group.add(rl);
-        const yl = new THREE.Mesh(new THREE.SphereGeometry(0.15), tlOffMat.clone());
-        yl.position.set(px, 4, pz);
+        const yl = new THREE.Mesh(tlLightGeo, tlOffMat.clone());
+        yl.position.set(px + faceX * 0.21, 4, pz + faceZ * 0.21);
         group.add(yl);
-        const gl = new THREE.Mesh(new THREE.SphereGeometry(0.15), tlOffMat.clone());
-        gl.position.set(px, 3.7, pz);
+        const gl = new THREE.Mesh(tlLightGeo, tlOffMat.clone());
+        gl.position.set(px + faceX * 0.21, 3.6, pz + faceZ * 0.21);
         group.add(gl);
         return { red: rl, yellow: yl, green: gl };
       }
 
-      // NS direction lights (at east and west sides of intersection)
-      const nsLights = makeLightBox(tl.x + ROAD_W / 2 - 1, tl.z, 0);
-      // EW direction lights (at north and south sides)
-      const ewLights = makeLightBox(tl.x, tl.z + ROAD_W / 2 - 1, Math.PI / 2);
+      // NS lights: face toward the road center from both sides
+      const nsLights = makeLightBox(tl.x + ROAD_W / 2, tl.z, -1, 0);
+      const nsLights2 = makeLightBox(tl.x - ROAD_W / 2, tl.z, 1, 0);
+      // EW lights: face toward the road center from both sides
+      const ewLights = makeLightBox(tl.x, tl.z + ROAD_W / 2, 0, -1);
+      const ewLights2 = makeLightBox(tl.x, tl.z - ROAD_W / 2, 0, 1);
+
+      // link the second set to the first (they show the same state)
+      // we'll update them together in the loop via extra arrays
+      (group as any)._extraNS = nsLights2;
+      (group as any)._extraEW = ewLights2;
 
       scene.add(group);
       tlMeshes.push({
@@ -561,7 +569,7 @@ export function TownSim({ role, onQuit }: { role: 'fire' | 'free'; onQuit: () =>
         g.add(tl2);
       }
       g.position.set(car.x, 0, car.z);
-      g.rotation.y = -car.angle + Math.PI / 2;
+      g.rotation.y = Math.PI + car.angle;
       scene.add(g);
       car.mesh = g;
     }
@@ -675,8 +683,23 @@ export function TownSim({ role, onQuit }: { role: 'fire' | 'free'; onQuit: () =>
         }
       }
 
+      // truck-to-car collision
+      for (const car of aiCars) {
+        const cdx = truckState.x - car.x;
+        const cdz = truckState.z - car.z;
+        const cDist = Math.sqrt(cdx * cdx + cdz * cdz);
+        if (cDist < 3 && cDist > 0.01) {
+          const pushX = cdx / cDist * 3;
+          const pushZ = cdz / cDist * 3;
+          truckState.x = car.x + pushX;
+          truckState.z = car.z + pushZ;
+          truckState.speed *= 0.5;
+          car.speed *= 0.3;
+        }
+      }
+
       truck.position.set(truckState.x, 0, truckState.z);
-      truck.rotation.y = -truckState.angle + Math.PI / 2;
+      truck.rotation.y = Math.PI + truckState.angle;
 
       // siren toggle
       if (keys.space) {
@@ -694,10 +717,6 @@ export function TownSim({ role, onQuit }: { role: 'fire' | 'free'; onQuit: () =>
       }
 
       // ── update traffic lights ─────────────────────────────
-      const redMat3 = new THREE.MeshBasicMaterial({ color: 0xff0000 });
-      const yellowMat = new THREE.MeshBasicMaterial({ color: 0xffcc00 });
-      const greenMat2 = new THREE.MeshBasicMaterial({ color: 0x00ff00 });
-
       for (let i = 0; i < trafficLights.length; i++) {
         const tl = trafficLights[i];
         const m = tlMeshes[i];
@@ -710,23 +729,29 @@ export function TownSim({ role, onQuit }: { role: 'fire' | 'free'; onQuit: () =>
           tl.yellow = true;
         }
 
-        // NS lights
-        if (tl.nsGreen && !tl.yellow) {
-          m.redNS.material = tlOffMat; m.yellowNS.material = tlOffMat; m.greenNS.material = greenMat2;
-          m.redEW.material = redMat3; m.yellowEW.material = tlOffMat; m.greenEW.material = tlOffMat;
-        } else if (tl.nsGreen && tl.yellow) {
-          m.redNS.material = tlOffMat; m.yellowNS.material = yellowMat; m.greenNS.material = tlOffMat;
-          m.redEW.material = redMat3; m.yellowEW.material = tlOffMat; m.greenEW.material = tlOffMat;
-        } else if (!tl.nsGreen && !tl.yellow) {
-          m.redNS.material = redMat3; m.yellowNS.material = tlOffMat; m.greenNS.material = tlOffMat;
-          m.redEW.material = tlOffMat; m.yellowEW.material = tlOffMat; m.greenEW.material = greenMat2;
-        } else {
-          m.redNS.material = redMat3; m.yellowNS.material = tlOffMat; m.greenNS.material = tlOffMat;
-          m.redEW.material = tlOffMat; m.yellowEW.material = yellowMat; m.greenEW.material = tlOffMat;
+        // get extra light pairs from group
+        const extraNS = (m.group as any)._extraNS as { red: THREE.Mesh; yellow: THREE.Mesh; green: THREE.Mesh } | undefined;
+        const extraEW = (m.group as any)._extraEW as { red: THREE.Mesh; yellow: THREE.Mesh; green: THREE.Mesh } | undefined;
+
+        function setLights(r: THREE.Mesh, y: THREE.Mesh, g: THREE.Mesh,
+                           r2: THREE.Mesh | undefined, y2: THREE.Mesh | undefined, g2: THREE.Mesh | undefined,
+                           state: 'red' | 'yellow' | 'green') {
+          r.material = state === 'red' ? tlRedMat : tlOffMat;
+          y.material = state === 'yellow' ? tlYellowMat : tlOffMat;
+          g.material = state === 'green' ? tlGreenMat : tlOffMat;
+          if (r2) r2.material = r.material;
+          if (y2) y2.material = y.material;
+          if (g2) g2.material = g.material;
         }
+
+        const nsState = tl.nsGreen ? (tl.yellow ? 'yellow' : 'green') : (tl.yellow && !tl.nsGreen ? 'red' : 'red');
+        const ewState = !tl.nsGreen ? (tl.yellow ? 'yellow' : 'green') : (tl.yellow && tl.nsGreen ? 'red' : 'red');
+        setLights(m.redNS, m.yellowNS, m.greenNS, extraNS?.red, extraNS?.yellow, extraNS?.green, nsState as 'red' | 'yellow' | 'green');
+        setLights(m.redEW, m.yellowEW, m.greenEW, extraEW?.red, extraEW?.yellow, extraEW?.green, ewState as 'red' | 'yellow' | 'green');
       }
 
       // ── update AI cars ────────────────────────────────────
+      const dirAngle: Record<string, number> = { n: 0, s: Math.PI, e: Math.PI / 2, w: -Math.PI / 2 };
       for (const car of aiCars) {
         // check traffic light
         let shouldStop = false;
@@ -740,11 +765,32 @@ export function TownSim({ role, onQuit }: { role: 'fire' | 'free'; onQuit: () =>
           }
         }
 
+        // check for cars ahead — slow down to avoid collision
+        for (const other of aiCars) {
+          if (other === car) continue;
+          const dx = other.x - car.x;
+          const dz = other.z - car.z;
+          const dist = Math.sqrt(dx * dx + dz * dz);
+          if (dist < 5) {
+            // check if other car is ahead of us
+            const ahead = Math.sin(dirAngle[car.direction]) * dx + Math.cos(dirAngle[car.direction]) * dz;
+            if (ahead > 0 && ahead < 5) shouldStop = true;
+          }
+        }
+
+        // check for truck ahead
+        const tdx = truckState.x - car.x;
+        const tdz = truckState.z - car.z;
+        const tDist = Math.sqrt(tdx * tdx + tdz * tdz);
+        if (tDist < 5) {
+          const tAhead = Math.sin(dirAngle[car.direction]) * tdx + Math.cos(dirAngle[car.direction]) * tdz;
+          if (tAhead > 0 && tAhead < 5) shouldStop = true;
+        }
+
         const target = shouldStop ? 0 : car.targetSpeed;
         if (car.speed < target) car.speed = Math.min(target, car.speed + 5 * dt);
         else car.speed = Math.max(target, car.speed - 8 * dt);
 
-        const dirAngle = { n: 0, s: Math.PI, e: Math.PI / 2, w: -Math.PI / 2 };
         car.x += Math.sin(dirAngle[car.direction]) * car.speed * dt;
         car.z += Math.cos(dirAngle[car.direction]) * car.speed * dt;
 
@@ -756,7 +802,7 @@ export function TownSim({ role, onQuit }: { role: 'fire' | 'free'; onQuit: () =>
 
         if (car.mesh) {
           car.mesh.position.set(car.x, 0, car.z);
-          car.mesh.rotation.y = -dirAngle[car.direction] + Math.PI / 2;
+          car.mesh.rotation.y = Math.PI + dirAngle[car.direction];
         }
       }
 
@@ -810,15 +856,25 @@ export function TownSim({ role, onQuit }: { role: 'fire' | 'free'; onQuit: () =>
 
       if (cameraMode.current === 2) {
         // top-down
-        camera.position.set(truckState.x, camHeight, truckState.z + 5);
+        camera.position.set(truckState.x, 60, truckState.z + 5);
         camera.lookAt(truckState.x, 0, truckState.z);
+      } else if (cameraMode.current === 1) {
+        // hood cam — on the truck, looking forward
+        const hoodX = truckState.x + Math.sin(truckState.angle) * (TRUCK_LEN * 0.3);
+        const hoodZ = truckState.z + Math.cos(truckState.angle) * (TRUCK_LEN * 0.3);
+        camera.position.set(hoodX, TRUCK_H + 0.5, hoodZ);
+        const lookX = truckState.x + Math.sin(truckState.angle) * 30;
+        const lookZ = truckState.z + Math.cos(truckState.angle) * 30;
+        camera.lookAt(lookX, TRUCK_H * 0.3, lookZ);
       } else {
-        const targetCamX = truckState.x - Math.sin(truckState.angle) * camDist;
-        const targetCamZ = truckState.z - Math.cos(truckState.angle) * camDist;
-        camera.position.lerp(new THREE.Vector3(targetCamX, camHeight, targetCamZ), 0.08);
-        const lookX = truckState.x + Math.sin(truckState.angle) * lookAhead;
-        const lookZ = truckState.z + Math.cos(truckState.angle) * lookAhead;
-        camera.lookAt(lookX, cameraMode.current === 1 ? TRUCK_H * 0.5 : 2, lookZ);
+        // chase cam — behind and above, follows truck rotation
+        const targetCamX = truckState.x - Math.sin(truckState.angle) * 14;
+        const targetCamZ = truckState.z - Math.cos(truckState.angle) * 14;
+        const lerpSpeed = 1 - Math.pow(0.02, dt);
+        camera.position.lerp(new THREE.Vector3(targetCamX, 7, targetCamZ), lerpSpeed);
+        const lookX = truckState.x + Math.sin(truckState.angle) * 10;
+        const lookZ = truckState.z + Math.cos(truckState.angle) * 10;
+        camera.lookAt(lookX, 1.5, lookZ);
       }
 
       // move sun shadow with player
