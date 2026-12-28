@@ -518,30 +518,55 @@ function drawTile(ctx: CanvasRenderingContext2D, tile: Tile, x: number, y: numbe
     }
     case Tile.PIPE_TL: case Tile.PIPE_TR:
     case Tile.WARP_PIPE_TL: case Tile.WARP_PIPE_TR: {
-      // garbage can lid
-      ctx.fillStyle = '#666'; ctx.fillRect(x, y, T, T);
-      ctx.fillStyle = '#777'; ctx.fillRect(x + 1, y + 1, T - 2, 3);
-      // lid handle
-      ctx.fillStyle = '#888'; ctx.fillRect(x + 5, y, 6, 2);
-      ctx.fillStyle = '#999'; ctx.fillRect(x + 6, y, 4, 1);
-      // body top
-      ctx.fillStyle = '#555'; ctx.fillRect(x + 1, y + 4, T - 2, T - 4);
-      // rim highlight
-      ctx.fillStyle = 'rgba(255,255,255,0.12)'; ctx.fillRect(x + 2, y + 4, T - 4, 1);
-      // shadow
-      ctx.fillStyle = 'rgba(0,0,0,0.15)'; ctx.fillRect(x + T - 3, y + 4, 2, T - 4);
+      // garbage can lid — rounded dome shape
+      const cx0 = x + T / 2;
+      // lid dome
+      ctx.fillStyle = '#7a7a7a';
+      ctx.beginPath(); ctx.ellipse(cx0, y + 6, 7, 5, 0, Math.PI, 0); ctx.fill();
+      // lid rim
+      ctx.fillStyle = '#8a8a8a';
+      ctx.fillRect(x + 1, y + 5, T - 2, 3);
+      ctx.fillStyle = '#999';
+      ctx.fillRect(x + 1, y + 5, T - 2, 1);
+      // handle on top
+      ctx.fillStyle = '#aaa';
+      ctx.fillRect(x + 5, y + 1, 6, 2);
+      ctx.fillStyle = '#bbb';
+      ctx.fillRect(x + 6, y, 4, 2);
+      // can body peeking below lid
+      ctx.fillStyle = '#606060';
+      ctx.fillRect(x + 2, y + 8, T - 4, T - 8);
+      // highlight strip
+      ctx.fillStyle = 'rgba(255,255,255,0.15)';
+      ctx.fillRect(x + 4, y + 8, 2, T - 8);
       break;
     }
     case Tile.PIPE_L: case Tile.PIPE_R: {
-      // garbage can body
-      ctx.fillStyle = '#555'; ctx.fillRect(x + 2, y, T - 4, T);
-      ctx.fillStyle = '#4a4a4a'; ctx.fillRect(x + 2, y, 2, T);
-      // vertical ridges
-      ctx.fillStyle = '#606060'; ctx.fillRect(x + 5, y, 1, T); ctx.fillRect(x + 9, y, 1, T);
-      // highlight
-      ctx.fillStyle = 'rgba(255,255,255,0.08)'; ctx.fillRect(x + 6, y, 1, T);
-      // shadow
-      ctx.fillStyle = 'rgba(0,0,0,0.12)'; ctx.fillRect(x + T - 3, y, 1, T);
+      // garbage can body — metal cylinder with ridges and dents
+      // main body
+      ctx.fillStyle = '#606060';
+      ctx.fillRect(x + 2, y, T - 4, T);
+      // left dark edge (rounded look)
+      ctx.fillStyle = '#4a4a4a';
+      ctx.fillRect(x + 2, y, 1, T);
+      ctx.fillRect(x + 3, y, 1, T);
+      // right dark edge
+      ctx.fillStyle = '#505050';
+      ctx.fillRect(x + T - 3, y, 1, T);
+      ctx.fillRect(x + T - 4, y, 1, T);
+      // horizontal band ridges
+      ctx.fillStyle = '#6e6e6e';
+      ctx.fillRect(x + 3, y + 3, T - 6, 1);
+      ctx.fillRect(x + 3, y + T - 4, T - 6, 1);
+      // center highlight strip (cylindrical sheen)
+      ctx.fillStyle = 'rgba(255,255,255,0.12)';
+      ctx.fillRect(x + 5, y, 1, T);
+      ctx.fillStyle = 'rgba(255,255,255,0.08)';
+      ctx.fillRect(x + 6, y, 1, T);
+      // vertical ridge lines
+      ctx.fillStyle = 'rgba(0,0,0,0.08)';
+      ctx.fillRect(x + 8, y, 1, T);
+      ctx.fillRect(x + 10, y, 1, T);
       break;
     }
     case Tile.STONE: {

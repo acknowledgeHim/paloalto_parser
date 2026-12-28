@@ -286,7 +286,12 @@ function fillGroundWithHills(
     }
 
     let inGap = false;
-    for (const [gx, gw] of gaps) if (x >= gx && x < gx + gw) { inGap = true; break; }
+    let nearGap = false;
+    for (const [gx, gw] of gaps) {
+      if (x >= gx && x < gx + gw) { inGap = true; break; }
+      if (x >= gx - 2 && x < gx + gw + 2) { nearGap = true; }
+    }
+    if (nearGap) h = 0;
     if (inGap) { heightMap[x] = rows; continue; }
 
     const groundRow = baseGround + h;
@@ -376,7 +381,8 @@ function generateLevel(worldIdx: number, levelIdx: number): BuildResult {
   if (!isBoss) {
     let gx = 16 + Math.floor(rand() * 8);
     while (gx < W - 25) {
-      const gw = 2 + Math.floor(rand() * Math.min(4, 2 + diff * 0.5));
+      const maxGap = Math.min(4, 2 + Math.floor(diff * 0.5));
+      const gw = 2 + Math.floor(rand() * maxGap);
       gaps.push([gx, gw]);
       gx += gw + 8 + Math.floor(rand() * 10);
     }
@@ -419,13 +425,13 @@ function generateLevel(worldIdx: number, levelIdx: number): BuildResult {
     const roll = rand();
     let section: string;
     if (roll < 0.14 && prevSection !== 'gauntlet') section = 'gauntlet';
-    else if (roll < 0.26) section = 'bricks';
-    else if (roll < 0.38) section = 'platforms';
-    else if (roll < 0.48) section = 'pipe';
-    else if (roll < 0.56) section = 'staircase';
-    else if (roll < 0.64) section = 'powerup';
-    else if (roll < 0.72 && warpCount < maxWarps) section = 'warp';
-    else if (roll < 0.82) section = 'enemy_mix';
+    else if (roll < 0.28) section = 'bricks';
+    else if (roll < 0.40) section = 'platforms';
+    else if (roll < 0.50) section = 'pipe';
+    else if (roll < 0.58) section = 'staircase';
+    else if (roll < 0.62) section = 'powerup';
+    else if (roll < 0.70 && warpCount < maxWarps) section = 'warp';
+    else if (roll < 0.80) section = 'enemy_mix';
     else section = 'flat';
 
     let used = 0;
@@ -437,8 +443,14 @@ function generateLevel(worldIdx: number, levelIdx: number): BuildResult {
         const r = gr - h;
         if (r > 0 && r < gr - 3) {
           placeRow(grid, cursor, r, len, Tile.BRICK);
+          let specialPlaced = false;
           for (let i = 0; i < len; i++) {
-            if (rand() < 0.35) grid[r][cursor + i] = rand() < 0.35 ? Tile.POWERUP_BOX : Tile.QUESTION;
+            if (rand() < 0.2 && !specialPlaced) {
+              grid[r][cursor + i] = Tile.QUESTION;
+              specialPlaced = true;
+            } else if (rand() < 0.1 && specialPlaced) {
+              grid[r][cursor + i] = Tile.QUESTION;
+            }
           }
         }
         // place enemy under bricks sometimes
@@ -497,8 +509,8 @@ function generateLevel(worldIdx: number, levelIdx: number): BuildResult {
 
           // build bonus room: a hidden area later in the level grid
           const bonusStart = W - 40 + warpCount * 15;
-          const bonusLen = 12;
-          const bonusRow = 5;
+          const bonusLen = 14;
+          const bonusRow = 3;
 
           // clear and build bonus room
           for (let bx = bonusStart; bx < bonusStart + bonusLen && bx < W; bx++) {
@@ -549,9 +561,10 @@ function generateLevel(worldIdx: number, levelIdx: number): BuildResult {
               break;
           }
 
-          // place exit pipe in bonus room
-          if (bonusStart + bonusLen - 3 < W) {
-            placeWarpPipe(grid, bonusStart + bonusLen - 3, LEVEL_ROWS - 2, 2);
+          // place exit pipe in bonus room (leave 3 tiles of clearance to walls)
+          const exitPipeX = bonusStart + bonusLen - 5;
+          if (exitPipeX < W) {
+            placeWarpPipe(grid, exitPipeX, LEVEL_ROWS - 2, 2);
           }
 
           // determine exit position (after the entrance, or backwards)
@@ -569,7 +582,7 @@ function generateLevel(worldIdx: number, levelIdx: number): BuildResult {
           });
           // return warp from bonus room back to main level
           warps.push({
-            enterX: (bonusStart + bonusLen - 3) * T, enterY: (LEVEL_ROWS - 4) * T,
+            enterX: exitPipeX * T, enterY: (LEVEL_ROWS - 4) * T,
             exitX: exitX * T, exitY: (groundAt(exitX) - 1) * T,
             type: wt,
           });
@@ -626,11 +639,18 @@ function generateLevel(worldIdx: number, levelIdx: number): BuildResult {
         break;
       }
       case 'powerup': {
-        const len = 3 + Math.floor(rand() * 4);
+        const len = 3 + Math.floor(rand() * 3);
         const r = gr - Math.max(5, 4);
         if (r > 0 && r < gr - 3) {
           for (let i = 0; i < len; i++) {
-            if (cursor + i < W) grid[r][cursor + i] = i === Math.floor(len / 2) ? Tile.POWERUP_BOX : Tile.QUESTION;
+            if (cursor + i < W) grid[r][cursor + i] = Tile.BRICK;
+          }
+          // one ! block in the middle, maybe one ? on the side
+          const mid = Math.floor(len / 2);
+          if (cursor + mid < W) grid[r][cursor + mid] = Tile.POWERUP_BOX;
+          if (len > 3 && rand() < 0.4) {
+            const qx = mid + (rand() < 0.5 ? -2 : 2);
+            if (qx >= 0 && qx < len && cursor + qx < W) grid[r][cursor + qx] = Tile.QUESTION;
           }
         }
         // guard with enemies
@@ -702,6 +722,27 @@ function generateLevel(worldIdx: number, levelIdx: number): BuildResult {
       let dup = false;
       for (const ent of ents) if (Math.abs(ent.x - tx * T) < T * 3) { dup = true; break; }
       if (!dup) ents.push(spawnEnemy('turtle', tx, tgr - 1));
+    }
+  }
+
+  // ensure at least 4 tiles of solid ground before every gap (runway for jumps)
+  for (const [gx, gw] of gaps) {
+    for (let rx = Math.max(0, gx - 4); rx < gx; rx++) {
+      const gr = heightMap[rx];
+      if (gr >= LEVEL_ROWS || gr < 0) {
+        // fill in missing ground
+        const baseGr = LEVEL_ROWS - 3;
+        heightMap[rx] = baseGr;
+        grid[baseGr][rx] = wd.friction < 0.5 ? Tile.ICE : Tile.GRASS;
+        for (let y = baseGr + 1; y < LEVEL_ROWS; y++) grid[y][rx] = Tile.GROUND;
+      }
+      // clear obstructions above ground level (pipes, bricks blocking the runway)
+      for (let y = Math.max(0, heightMap[rx] - 3); y < heightMap[rx]; y++) {
+        const t = grid[y][rx];
+        if (t === Tile.PIPE_L || t === Tile.PIPE_R || t === Tile.WARP_PIPE_TL || t === Tile.WARP_PIPE_TR) {
+          grid[y][rx] = Tile.AIR;
+        }
+      }
     }
   }
 
@@ -861,10 +902,10 @@ export function stepPlayer(p: Player, input: Input, level: Level, dt: number): {
   const goingDownhill = (slopeBelow === Tile.SLOPE_UP && p.vx < 0) || (slopeBelow === Tile.SLOPE_DOWN && p.vx > 0);
   const slopeMul = goingUphill ? 0.65 : goingDownhill ? 1.3 : 1;
 
-  // sliding: press down on a slope going downhill
-  if (input.down && p.onGround && goingDownhill && Math.abs(p.vx) > 0.5 * T) {
+  // sliding: press down while moving on ground (downhill or flat)
+  if (input.down && p.onGround && Math.abs(p.vx) > 1.5 * T) {
     p.sliding = true;
-  } else if (!goingDownhill || !input.down || !p.onGround) {
+  } else if (!input.down || !p.onGround || Math.abs(p.vx) < 0.3 * T) {
     p.sliding = false;
   }
 
@@ -872,11 +913,16 @@ export function stepPlayer(p: Player, input: Input, level: Level, dt: number): {
   const ph = powerHeight(p.power);
   if (p.sliding) {
     p.ducking = true; p.h = PH_SMALL;
-    // accelerate downhill when sliding
-    const slideDir = slopeBelow === Tile.SLOPE_UP ? -1 : 1;
-    p.vx += slideDir * 20 * T * dt;
-    const slideMax = RUN_MAX * T * 1.4;
-    if (Math.abs(p.vx) > slideMax) p.vx = Math.sign(p.vx) * slideMax;
+    if (goingDownhill && slopeBelow) {
+      // accelerate downhill when sliding on slopes
+      const slideDir = slopeBelow === Tile.SLOPE_UP ? -1 : 1;
+      p.vx += slideDir * 20 * T * dt;
+      const slideMax = RUN_MAX * T * 1.4;
+      if (Math.abs(p.vx) > slideMax) p.vx = Math.sign(p.vx) * slideMax;
+    } else {
+      // flat ground slide — decelerate gradually
+      p.vx *= (1 - 1.5 * dt);
+    }
   } else if (input.down && p.onGround && p.power !== 'small') {
     p.ducking = true; p.h = PH_SMALL;
   } else if (p.ducking) {
@@ -1223,16 +1269,22 @@ export function checkPlayerEntity(p: Player, e: Entity): 'stomp' | 'hurt' | 'col
     if (e.held) return null;
     const esk = e.subKind as EnemyKind;
     if (esk === 'shell' && !e.shellMoving) return 'collect';
+    // projectiles always hurt
     if (esk === 'snowball' || esk === 'coconut' || esk === 'garbage') {
       return (p.hurtTimer <= 0 && p.invTimer <= 0) ? 'hurt' : null;
     }
-    if (p.starTimer > 0) return 'stomp';
-    // sliding kills enemies like a star
-    if (p.sliding && p.onGround) return 'stomp';
-    if (p.vy > 0 && p.y + p.h - p.vy * 0.016 < e.y + e.h * 0.5) return 'stomp';
+    // moving shells hurt from the side
     if (esk === 'shell' && e.shellMoving) {
       return (p.hurtTimer <= 0 && p.invTimer <= 0) ? 'hurt' : null;
     }
+    // star/slide = instant kill
+    if (p.starTimer > 0) return 'stomp';
+    if (p.sliding && p.onGround) return 'stomp';
+    // stomp: player is falling (or barely stationary) and feet are in the top half of the enemy
+    const playerFeet = p.y + p.h;
+    const enemyTop = e.y;
+    if (p.vy >= 0 && playerFeet < enemyTop + e.h * 0.6) return 'stomp';
+    // otherwise hurt
     if (p.hurtTimer <= 0 && p.invTimer <= 0) return 'hurt';
   }
   return null;
@@ -1296,24 +1348,9 @@ export function hitBlock(tx: number, ty: number, level: Level, p: Player): void 
   const t = tileAt(level, tx, ty);
   if (t === Tile.QUESTION) {
     level.tiles[ty][tx] = Tile.SPENT_BOX;
-    const roll = Math.random();
-    if (roll < 0.6) {
-      // coin (most common)
-      p.coins++; p.score += 10;
-      if (p.coins >= 100) { p.coins -= 100; p.lives++; }
-    } else if (roll < 0.8) {
-      // powerup from ? block
-      let ik: ItemKind;
-      if (p.power === 'small') ik = 'pizza';
-      else ik = Math.random() < 0.5 ? 'hot_dog' : 'taco';
-      level.entities.push(spawnItem(ik, tx * T, ty * T));
-    } else {
-      // enemy surprise from ? block
-      const surpriseEnemies: EnemyKind[] = ['rat', 'bat', 'crow', 'possum'];
-      const ek = surpriseEnemies[Math.floor(Math.random() * surpriseEnemies.length)];
-      level.entities.push(spawnEnemy(ek, tx, ty - 1));
-      p.score += 10;
-    }
+    // ? blocks always give coins
+    p.coins++; p.score += 10;
+    if (p.coins >= 100) { p.coins -= 100; p.lives++; }
   } else if (t === Tile.POWERUP_BOX) {
     level.tiles[ty][tx] = Tile.SPENT_BOX;
     let ik: ItemKind;
