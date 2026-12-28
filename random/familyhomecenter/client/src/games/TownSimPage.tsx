@@ -1,15 +1,24 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { TownSim } from './TownSim.js';
+import { TownSim, type PlayerCarType } from './TownSim.js';
 
 type Role = 'fire' | 'free';
+
+const carChoices: Array<{ type: PlayerCarType; label: string; desc: string }> = [
+  { type: 'sedan', label: '🚗 Sedan', desc: 'Balanced speed & handling' },
+  { type: 'sports', label: '🏎️ Sports Car', desc: 'Fast & low, tight handling' },
+  { type: 'suv', label: '🚙 SUV', desc: 'Tall & sturdy, good grip' },
+  { type: 'truck', label: '🛻 Pickup Truck', desc: 'Heavy, strong push' },
+  { type: 'van', label: '🚐 Van', desc: 'Big & roomy, slower turns' },
+];
 
 export function TownSimPage() {
   const [playing, setPlaying] = useState(false);
   const [role, setRole] = useState<Role>('fire');
+  const [playerCar, setPlayerCar] = useState<PlayerCarType>('sedan');
 
   if (playing) {
-    return <TownSim role={role} onQuit={() => setPlaying(false)} />;
+    return <TownSim role={role} playerCar={role === 'free' ? playerCar : undefined} onQuit={() => setPlaying(false)} />;
   }
 
   return (
@@ -31,11 +40,31 @@ export function TownSimPage() {
         ))}
       </div>
 
+      {role === 'free' && (
+        <div style={{ marginBottom: 16 }}>
+          <div style={{ color: '#aaa', fontSize: 13, marginBottom: 6 }}>Choose your car:</div>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            {carChoices.map(c => (
+              <button key={c.type} onClick={() => setPlayerCar(c.type)}
+                style={{
+                  padding: '6px 12px', borderRadius: 8, fontSize: 13, cursor: 'pointer',
+                  background: playerCar === c.type ? '#38a' : '#333',
+                  color: '#fff', border: playerCar === c.type ? '2px solid #fff' : '2px solid #555',
+                  textAlign: 'left', minWidth: 120,
+                }}>
+                <div>{c.label}</div>
+                <div style={{ fontSize: 10, color: '#aaa' }}>{c.desc}</div>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       <div style={{ background: '#222', borderRadius: 8, padding: 12, marginBottom: 16, fontSize: 13, color: '#ccc' }}>
         <div><b>Controls:</b></div>
         <div>W / ↑ — Accelerate</div>
         <div>S / ↓ — Brake / Reverse</div>
-        <div>A / ↑ — Steer left</div>
+        <div>A / ← — Steer left</div>
         <div>D / → — Steer right</div>
         <div>Space — Horn / Siren</div>
         <div>C — Toggle camera view</div>
