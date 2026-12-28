@@ -7,7 +7,7 @@ import {
   GRAVITY, STOMP_BOUNCE, LASER_SPEED,
   PW, PH_SMALL, PH_BIG, powerHeight,
   type Player, type Entity, type Level, type LevelDef, type Input, type Dir,
-  type PowerState, type MultiplayerMode, type EnemyKind, type WarpDef,
+  type PowerState, type MultiplayerMode, type EnemyKind, type WarpDef, type LevelStyle,
   newPlayer, buildLevel, tileAt, stepPlayer, stepEntity,
   checkPlayerEntity, handleStomp, handleHurt, handleCollect,
   hitBlock, checkLaserEntity, spawnLaser, spawnScorePopup,
@@ -87,6 +87,67 @@ const BG_THEMES: Record<string, BgTheme> = {
   ocean:    { skyTop:'#246',skyBot:'#48a',farColor:'#357',farType:'coral',cloudColor:'#6aa',weatherType:'bubbles' },
   sky:      { skyTop:'#adf',skyBot:'#dff',farColor:'#eef',farType:'clouds',cloudColor:'#fff' },
 };
+
+// ── level-style theme overrides ─────────────────────────────
+function getStyledTileTheme(base: TileTheme, style: LevelStyle): TileTheme {
+  switch (style) {
+    case 'underground':
+      return { ...base,
+        grassTop: '#555', grassBot: '#444',
+        groundA: '#3a3a3a', groundB: '#2a2a2a',
+        brickA: '#665', brickB: '#443', brickM: '#887',
+        stoneA: '#555', stoneB: '#444',
+      };
+    case 'building':
+      return { ...base,
+        grassTop: '#8a7a6a', grassBot: '#7a6a5a',
+        groundA: '#6a5a4a', groundB: '#5a4a3a',
+        brickA: '#a88', brickB: '#866', brickM: '#cbb',
+        stoneA: '#998', stoneB: '#776',
+      };
+    case 'water':
+      return { ...base,
+        grassTop: '#4a8a6a', grassBot: '#3a7a5a',
+      };
+    case 'sky':
+      return { ...base,
+        grassTop: '#ddd', grassBot: '#ccc',
+        groundA: '#bbb', groundB: '#aaa',
+      };
+    default: return base;
+  }
+}
+function getStyledBgTheme(base: BgTheme, style: LevelStyle): BgTheme {
+  switch (style) {
+    case 'underground':
+      return { ...base,
+        skyTop: '#111', skyBot: '#222',
+        farColor: '#1a1a1a', farType: 'buildings',
+        cloudColor: '#333',
+        weatherType: undefined,
+      };
+    case 'building':
+      return { ...base,
+        skyTop: '#443322', skyBot: '#665544',
+        farColor: '#554433', farType: 'buildings',
+        cloudColor: '#776655',
+        weatherType: undefined,
+      };
+    case 'water':
+      return { ...base,
+        skyTop: '#2255aa', skyBot: '#44aadd',
+        cloudColor: '#88bbee',
+      };
+    case 'sky':
+      return { ...base,
+        skyTop: '#88ccff', skyBot: '#ddeeff',
+        farColor: '#eef', farType: 'clouds',
+        cloudColor: '#fff',
+        weatherType: undefined,
+      };
+    default: return base;
+  }
+}
 
 // ── sprite helpers ──────────────────────────────────────────────
 function drawSprite(ctx: CanvasRenderingContext2D, sp: Sprite, x: number, y: number, flip = false) {
@@ -1197,8 +1258,9 @@ export function RaccoonBanditsRun({ mode, levelIdx, onFinish, netSync, remoteNam
 
       // ── render ──
       ctx.imageSmoothingEnabled = true;
-      const bg = BG_THEMES[g.level.def.bg] ?? BG_THEMES.suburb;
-      const th = TILE_THEMES[g.level.def.bg] ?? TILE_THEMES.suburb;
+      const levelStyle = g.level.def.style ?? 'overground';
+      const bg = getStyledBgTheme(BG_THEMES[g.level.def.bg] ?? BG_THEMES.suburb, levelStyle);
+      const th = getStyledTileTheme(TILE_THEMES[g.level.def.bg] ?? TILE_THEMES.suburb, levelStyle);
 
       const shakeX = g.screenShake > 0 ? (Math.random() - 0.5) * 4 : 0;
       const shakeY = g.screenShake > 0 ? (Math.random() - 0.5) * 4 : 0;
@@ -1325,6 +1387,26 @@ export function RaccoonBanditsRun({ mode, levelIdx, onFinish, netSync, remoteNam
         }
       }
 
+      ctx.restore();
+
+      // ambient overlay for underground/building levels (drawn at RS scale already applied by restore)
+      ctx.save();
+      ctx.scale(RS, RS);
+      if (levelStyle === 'underground') {
+        const p0 = g.players[0];
+        if (p0) {
+          const lx = (p0.x + p0.w / 2) - g.camX;
+          const ly = p0.y + p0.h / 2;
+          const vg = ctx.createRadialGradient(lx, ly, 40, lx, ly, 140);
+          vg.addColorStop(0, 'rgba(0,0,0,0)');
+          vg.addColorStop(1, 'rgba(0,0,0,0.4)');
+          ctx.fillStyle = vg;
+          ctx.fillRect(0, 0, VW, VH);
+        }
+      } else if (levelStyle === 'building') {
+        ctx.fillStyle = 'rgba(0,0,0,0.08)';
+        ctx.fillRect(0, 0, VW, VH);
+      }
       ctx.restore();
 
       // ── HUD ──

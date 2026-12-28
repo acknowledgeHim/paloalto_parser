@@ -114,15 +114,18 @@ export interface Level {
   warps: WarpDef[];
   slopeHeights?: Map<string, number>;
 }
+export type LevelStyle = 'overground' | 'underground' | 'building' | 'water' | 'sky';
 export interface LevelDef {
   name: string; world: number; level: number;
   bg: string; build: () => BuildResult;
   bossLevel: boolean;
+  style: LevelStyle;
 }
 interface BuildResult {
   tiles: Tile[][]; entities: Entity[];
   spawns: Array<[number, number]>; flagX: number;
   warps: WarpDef[];
+  style: LevelStyle;
 }
 
 // ── constructors ────────────────────────────────────────────────
@@ -223,29 +226,37 @@ interface WorldDef {
   friction: number;
   waterWorld: boolean;
   levelNames: string[];
+  levelStyles: LevelStyle[];
 }
 const WORLD_DEFS: WorldDef[] = [
   { name: 'Suburban Streets', bg: 'suburb',
     enemies: ['rat', 'cat', 'possum'], boss: 'boss_trash', friction: 1, waterWorld: false,
-    levelNames: ['Backyard Breakout','Garden Path','Sidewalk Sprint','Roof Runner','Park Dash','Alley Run','Suburb Scramble',"Trash King's Den"] },
+    levelNames: ['Backyard Breakout','Sewer Tunnel','Sidewalk Sprint','Roof Runner','Park Pond','Alley Run','Suburb Scramble',"Trash King's Den"],
+    levelStyles: ['overground','underground','overground','building','water','overground','sky','building'] },
   { name: 'The Junkyard', bg: 'junkyard',
     enemies: ['rat', 'crow', 'turtle'], boss: 'boss_scrap', friction: 1, waterWorld: false,
-    levelNames: ['Scrap Alley','Rusty Rails','Metal Mountain','Wreck Row','Crusher Lane','Gear Grind','Junk Jungle',"Golem's Lair"] },
+    levelNames: ['Scrap Alley','Rusty Drain','Metal Mountain','Wreck Warehouse','Toxic Stream','Gear Grind','Crane Sky',"Golem's Lair"],
+    levelStyles: ['overground','underground','overground','building','water','overground','sky','building'] },
   { name: 'Scorching Desert', bg: 'desert',
     enemies: ['scorpion', 'snake', 'crow'], boss: 'boss_pharaoh', friction: 1, waterWorld: false,
-    levelNames: ['Dune Dash','Oasis Run','Sandstorm','Cactus Canyon','Pyramid Path','Mirage Mile','Scorpion Sands',"Pharaoh's Tomb"] },
+    levelNames: ['Dune Dash','Pyramid Depths','Sandstorm','Desert Fortress','Oasis Crossing','Mirage Mile','Scorpion Sands',"Pharaoh's Tomb"],
+    levelStyles: ['overground','underground','overground','building','water','overground','sky','underground'] },
   { name: 'Frozen Tundra', bg: 'frozen',
     enemies: ['yeti', 'bat', 'crow'], boss: 'boss_bear', friction: 0.3, waterWorld: false,
-    levelNames: ['Ice Bridge','Snowdrift Sprint','Crystal Cave','Blizzard Bluff','Glacier Gap','Frostbite Falls','Polar Pass',"Bear's Den"] },
+    levelNames: ['Ice Bridge','Crystal Cave','Snowdrift Sprint','Ice Castle','Frozen River','Blizzard Bluff','Aurora Sky',"Bear's Den"],
+    levelStyles: ['overground','underground','overground','building','water','overground','sky','underground'] },
   { name: 'Deep Jungle', bg: 'jungle',
     enemies: ['monkey', 'snake', 'bat'], boss: 'boss_ape', friction: 1, waterWorld: false,
-    levelNames: ['Vine Valley','Canopy Climb','River Run','Temple Trail','Monkey March','Swamp Stomp','Jungle Heart',"Ape's Throne"] },
+    levelNames: ['Vine Valley','Temple Crypt','Canopy Climb','Ancient Temple','River Run','Swamp Stomp','Treetop Sky',"Ape's Throne"],
+    levelStyles: ['overground','underground','overground','building','water','overground','sky','building'] },
   { name: 'Sunken Reef', bg: 'ocean',
     enemies: ['fish', 'crab', 'bat'], boss: 'boss_kraken', friction: 1, waterWorld: true,
-    levelNames: ['Coral Coast','Tide Pool','Kelp Forest','Current Cave','Trench Trek','Pearl Path','Deep Dive',"Kraken's Lair"] },
+    levelNames: ['Coral Coast','Deep Trench','Kelp Forest','Shipwreck Hold','Current Cave','Pearl Path','Sky Reef',"Kraken's Lair"],
+    levelStyles: ['overground','underground','water','building','water','overground','sky','underground'] },
   { name: 'Sky Kingdom', bg: 'sky',
     enemies: ['eagle', 'crow', 'bat'], boss: 'boss_storm', friction: 1, waterWorld: false,
-    levelNames: ['Cloud Walk','Breeze Bridge','Sun Platform','Wind Tunnel','Star Stairs','Rainbow Run','Sky Peak','Storm Throne'] },
+    levelNames: ['Cloud Walk','Thunder Depths','Breeze Bridge','Wind Castle','Rain Falls','Rainbow Run','Star Stairs','Storm Throne'],
+    levelStyles: ['sky','underground','sky','building','water','sky','sky','building'] },
 ];
 
 // ── seeded rng ──────────────────────────────────────────────────
@@ -439,9 +450,15 @@ function generateLevel(worldIdx: number, levelIdx: number): BuildResult {
     switch (section) {
       case 'bricks': {
         const len = 3 + Math.floor(rand() * 5);
+        // find the highest ground across the whole row span to avoid blocks in terrain
+        let minGr = gr;
+        for (let i = 0; i < len && cursor + i < W; i++) {
+          const g = groundAt(cursor + i);
+          if (g < minGr) minGr = g;
+        }
         const h = Math.max(4, 4 + Math.floor(rand() * 3));
-        const r = gr - h;
-        if (r > 0 && r < gr - 3) {
+        const r = minGr - h;
+        if (r > 0 && r < minGr - 3) {
           placeRow(grid, cursor, r, len, Tile.BRICK);
           let specialPlaced = false;
           for (let i = 0; i < len; i++) {
@@ -640,8 +657,13 @@ function generateLevel(worldIdx: number, levelIdx: number): BuildResult {
       }
       case 'powerup': {
         const len = 3 + Math.floor(rand() * 3);
-        const r = gr - Math.max(5, 4);
-        if (r > 0 && r < gr - 3) {
+        let minGr2 = gr;
+        for (let i = 0; i < len && cursor + i < W; i++) {
+          const g = groundAt(cursor + i);
+          if (g < minGr2) minGr2 = g;
+        }
+        const r = minGr2 - Math.max(5, 4);
+        if (r > 0 && r < minGr2 - 3) {
           for (let i = 0; i < len; i++) {
             if (cursor + i < W) grid[r][cursor + i] = Tile.BRICK;
           }
@@ -725,6 +747,93 @@ function generateLevel(worldIdx: number, levelIdx: number): BuildResult {
     }
   }
 
+  // ── level style modifications ─────────────────────────────────
+  const style = wd.levelStyles[levelIdx];
+  if (style === 'underground' || style === 'building') {
+    // add ceiling across the whole level
+    const ceilRow = style === 'underground' ? 1 : 2;
+    for (let cx = 0; cx < W; cx++) {
+      for (let cy = 0; cy <= ceilRow; cy++) {
+        grid[cy][cx] = style === 'underground' ? Tile.STONE : Tile.BRICK;
+      }
+    }
+    // underground: add stalactite-like stone pillars from ceiling
+    if (style === 'underground') {
+      for (let cx = 8; cx < W - 10; cx++) {
+        if (rand() < 0.03) {
+          const pLen = 1 + Math.floor(rand() * 2);
+          for (let py = ceilRow + 1; py <= ceilRow + pLen; py++) {
+            if (grid[py][cx] === Tile.AIR) grid[py][cx] = Tile.STONE;
+          }
+        }
+      }
+    }
+    // building: add windows (decorative stone) on back wall at intervals
+    if (style === 'building') {
+      for (let cx = 10; cx < W - 10; cx += 6 + Math.floor(rand() * 4)) {
+        const gy = groundAt(cx);
+        const wy = Math.max(ceilRow + 2, gy - 4);
+        if (wy + 2 < gy && cx < W) {
+          grid[wy][cx] = Tile.STONE;
+          grid[wy + 1][cx] = Tile.STONE;
+        }
+      }
+    }
+  }
+  if (style === 'water') {
+    // add water crossings: fill some gaps with water and add shallow ponds
+    for (const [gx, gw] of gaps) {
+      for (let wx = gx; wx < gx + gw && wx < W; wx++) {
+        for (let wy = LEVEL_ROWS - 3; wy < LEVEL_ROWS; wy++) {
+          if (wx >= 0 && wx < W) grid[wy][wx] = Tile.WATER;
+        }
+      }
+    }
+    // add ponds between gaps
+    let pondX = 20 + Math.floor(rand() * 15);
+    while (pondX < W - 20) {
+      if (rand() < 0.35) {
+        const pw = 4 + Math.floor(rand() * 6);
+        let inGap = false;
+        for (const [gx, gw] of gaps) if (pondX >= gx - 2 && pondX < gx + gw + 2) { inGap = true; break; }
+        if (!inGap) {
+          for (let wx = pondX; wx < pondX + pw && wx < W; wx++) {
+            const gy = groundAt(wx);
+            if (gy < LEVEL_ROWS && gy > 0) {
+              grid[gy][wx] = Tile.WATER;
+              grid[gy - 1][wx] = Tile.WATER;
+            }
+          }
+        }
+      }
+      pondX += 15 + Math.floor(rand() * 20);
+    }
+  }
+  if (style === 'sky') {
+    // remove most ground, replace with cloud platforms
+    for (let cx = 8; cx < W - 12; cx++) {
+      let inGap = false;
+      for (const [gx, gw] of gaps) if (cx >= gx && cx < gx + gw) { inGap = true; break; }
+      if (!inGap && rand() < 0.4) {
+        // remove ground, leave air
+        for (let cy = 0; cy < LEVEL_ROWS; cy++) {
+          if (grid[cy][cx] === Tile.GRASS || grid[cy][cx] === Tile.ICE) grid[cy][cx] = Tile.AIR;
+          if (grid[cy][cx] === Tile.GROUND) grid[cy][cx] = Tile.AIR;
+        }
+      }
+    }
+    // add cloud platforms at various heights
+    let cpx = 5;
+    while (cpx < W - 15) {
+      const cw = 3 + Math.floor(rand() * 4);
+      const cy = 5 + Math.floor(rand() * 6);
+      for (let ci = 0; ci < cw && cpx + ci < W; ci++) {
+        if (grid[cy][cpx + ci] === Tile.AIR) grid[cy][cpx + ci] = Tile.CLOUD;
+      }
+      cpx += cw + 2 + Math.floor(rand() * 5);
+    }
+  }
+
   // ensure at least 4 tiles of solid ground before every gap (runway for jumps)
   for (const [gx, gw] of gaps) {
     for (let rx = Math.max(0, gx - 4); rx < gx; rx++) {
@@ -756,7 +865,7 @@ function generateLevel(worldIdx: number, levelIdx: number): BuildResult {
     grid[4][cx] = Tile.CASTLE_TOP;
   }
 
-  return { tiles: grid, entities: ents, spawns: [[3, groundAt(3) - 1]], flagX, warps };
+  return { tiles: grid, entities: ents, spawns: [[3, groundAt(3) - 1]], flagX, warps, style: wd.levelStyles[levelIdx] };
 }
 
 // ── build WORLDS / ALL_LEVELS ───────────────────────────────────
@@ -770,6 +879,7 @@ export const WORLDS: Array<{ name: string; levels: LevelDef[] }> =
       bg: wd.bg,
       build: () => generateLevel(wi, li),
       bossLevel: li === 7,
+      style: wd.levelStyles[li],
     })),
   }));
 
