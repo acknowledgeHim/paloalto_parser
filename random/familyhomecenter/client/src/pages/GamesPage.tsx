@@ -23,6 +23,8 @@ interface ShelfGame {
   best: number | null;
   /** 🙈 a parent hid it from kids (only sent to parents — kids don't get hidden games at all) */
   hidden?: boolean;
+  /** Game is disabled — shows this message instead of the Play button */
+  disabled?: string;
   /** 💎 the game's token shop, with the usual prices */
   shop?: Array<{ id: string; name: string; cost: number; coins?: number }>;
   /** 🏆 prize powers, earned with lessons (not bought) */
@@ -179,7 +181,8 @@ export function GamesPage() {
                 {!g.owned && g.plays_left != null && (
                   <p>🎟️ {g.plays_left ? `${g.plays_left} play${g.plays_left === 1 ? '' : 's'} left` : 'No plays left'}</p>
                 )}
-                {g.unlocked && (
+                {g.disabled && <p className="hint" style={{ color: '#ff9944', fontStyle: 'italic' }}>🚧 {g.disabled}</p>}
+                {g.unlocked && !g.disabled && (
                   <Link className="button" to={g.id.startsWith('rom:') ? `/games/classic/${g.id.slice(4)}` : `/games/${g.id}`}>
                     ▶ Play
                   </Link>

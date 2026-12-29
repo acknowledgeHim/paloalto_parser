@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api } from '../api/client.js';
 import { SystemBackupControls } from './BackupJobs.js';
 
@@ -48,6 +48,9 @@ function badge(s: RunStatus | null, maxAgeH: number): { icon: string; cls: strin
 export function BackupStatusSettings() {
   const [s, setS] = useState<BackupStatus | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [restoreMsg, setRestoreMsg] = useState<string | null>(null);
+  const [restoring, setRestoring] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
   const load = () =>
     api
       .get<BackupStatus>('/settings/backup-status')
@@ -115,6 +118,56 @@ export function BackupStatusSettings() {
             </span>
           </div>
           <SystemBackupControls onChanged={() => void load()} />
+          <div className="backup-status__row">
+            <strong>⬇️ Download / ⬆️ Restore</strong>
+            <span className="hint">Download the latest app backup (database, uploads, settings) as a .tar.gz file, or restore from a previously downloaded backup.</span>
+            <div className="backup-controls__row">
+              <a
+                href="/api/settings/backup-download"
+                className="button secondary"
+                style={{ textDecoration: 'none', display: 'inline-block' }}
+                download
+              >
+                ⬇️ Download latest backup
+              </a>
+              <button type="button" className="secondary" disabled={restoring} onClick={() => fileRef.current?.click()}>
+                {restoring ? '⏳ Uploading…' : '⬆️ Restore from backup'}
+              </button>
+              <input
+                ref={fileRef}
+                type="file"
+                accept=".tar.gz,.tgz"
+                style={{ display: 'none' }}
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  if (!file) return;
+                  setRestoring(true);
+                  setRestoreMsg(null);
+                  try {
+                    const resp = await fetch('/api/settings/backup-restore', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/gzip' },
+                      credentials: 'include',
+                      body: file,
+                    });
+                    const data = await resp.json() as { ok?: boolean; message?: string; error?: string };
+                    if (data.ok) {
+                      setRestoreMsg(`✅ ${data.message}`);
+                      void load();
+                    } else {
+                      setRestoreMsg(`❌ ${data.error || 'Upload failed'}`);
+                    }
+                  } catch (err2) {
+                    setRestoreMsg(`❌ ${(err2 as Error).message}`);
+                  } finally {
+                    setRestoring(false);
+                    if (fileRef.current) fileRef.current.value = '';
+                  }
+                }}
+              />
+            </div>
+            {restoreMsg && <span className="hint">{restoreMsg}</span>}
+          </div>
           <button type="button" className="secondary" onClick={() => void load()}>
             ↻ Check again
           </button>

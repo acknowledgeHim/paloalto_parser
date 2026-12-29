@@ -9,6 +9,8 @@ export interface Game {
   name: string;
   stars: number;
   blurb: string;
+  /** Game is not playable yet — shows this message instead of the Play button */
+  disabled?: string;
   /** ⏰ daily limits for it are minutes only (it has no rounds or runs — e.g. a town that keeps going) */
   minutesOnly?: boolean;
   /** 🔓 extras inside the game a kid unlocks with 💎 too (a parent sets the price; 0 = free) */
@@ -120,6 +122,7 @@ export const GAMES: Game[] = [
     emoji: '🚒',
     name: 'Town Sim',
     stars: 20,
+    disabled: 'Needs a faster GPU — coming soon!',
     blurb:
       'Drive through a 3D town! Choose the Fire Department to answer emergency calls — race the fire truck through streets with working traffic lights, street signs, and other cars. Follow the map, hit the siren, and save the town!',
   },
