@@ -130,8 +130,8 @@ export function drawRaccoonSprite(
   const walk2 = frame === 'walk2';
   const jumping = frame === 'jump';
 
-  const lOff = walk1 ? -h * 0.04 : walk2 ? h * 0.03 : 0;
-  const rOff = walk1 ? h * 0.03 : walk2 ? -h * 0.04 : 0;
+  const lOff = walk1 ? -h * 0.10 : walk2 ? h * 0.08 : 0;
+  const rOff = walk1 ? h * 0.08 : walk2 ? -h * 0.10 : 0;
 
   if (jumping) {
     // tucked legs
@@ -165,8 +165,8 @@ export function drawRaccoonSprite(
     circ(c, cx + w * 0.33, h * 0.24, w * 0.05);
   } else {
     c.fillStyle = fur;
-    const aOff1 = walk1 ? h * 0.02 : walk2 ? -h * 0.02 : 0;
-    const aOff2 = walk1 ? -h * 0.02 : walk2 ? h * 0.02 : 0;
+    const aOff1 = walk1 ? h * 0.05 : walk2 ? -h * 0.05 : 0;
+    const aOff2 = walk1 ? -h * 0.05 : walk2 ? h * 0.05 : 0;
     c.fillRect(cx - w * 0.38, h * 0.38 + aOff1, w * 0.09, h * 0.15);
     c.fillRect(cx + w * 0.29, h * 0.38 + aOff2, w * 0.09, h * 0.15);
     c.fillStyle = '#353540';
@@ -897,8 +897,7 @@ export function walkFrame(time: number, vx: number, onGround: boolean, _vy: numb
   if (ducking && onGround) return 'duck';
   if (!onGround) return 'jump';
   if (Math.abs(vx) < 0.3) return 'stand';
-  // speed-proportional walk cycle: faster movement = faster legs, but capped
   const speed = Math.abs(vx);
-  const rate = 1.5 + Math.min(speed / 80, 2.5); // 1.5–4 cycles/sec instead of fixed 6
+  const rate = 0.8 + Math.min(speed / 150, 0.7); // 0.8–1.5 full strides per second
   return Math.floor(time * rate) % 2 === 0 ? 'walk1' : 'walk2';
 }
