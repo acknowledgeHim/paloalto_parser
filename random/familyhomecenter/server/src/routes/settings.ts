@@ -7,6 +7,7 @@ import { getSetting, setSetting } from '../db.js';
 import { requireAdmin } from '../middleware/requireAdmin.js';
 import { backupStatus } from '../services/backupStatus.js';
 import { config } from '../config.js';
+import { createAppBackup } from '../services/nightlyAppBackup.js';
 
 export const settingsRouter = Router();
 
@@ -45,6 +46,16 @@ settingsRouter.patch('/', requireAdmin, (req, res) => {
   const result: Record<string, string> = {};
   for (const key of KEYS) result[key] = getSetting(key);
   res.json(result);
+});
+
+/** POST /backup-create — create a fresh app backup (database + uploads) right now */
+settingsRouter.post('/backup-create', requireAdmin, async (_req, res, next) => {
+  try {
+    const stamp = await createAppBackup();
+    res.json({ ok: true, name: stamp, message: `Backup created: ${stamp}` });
+  } catch (e) {
+    next(e);
+  }
 });
 
 /** GET /backup-download — stream the latest app backup as a .tar.gz */

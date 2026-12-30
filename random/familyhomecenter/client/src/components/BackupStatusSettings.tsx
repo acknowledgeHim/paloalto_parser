@@ -50,6 +50,8 @@ export function BackupStatusSettings() {
   const [err, setErr] = useState<string | null>(null);
   const [restoreMsg, setRestoreMsg] = useState<string | null>(null);
   const [restoring, setRestoring] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [createMsg, setCreateMsg] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const load = () =>
     api
@@ -113,8 +115,30 @@ export function BackupStatusSettings() {
           <div className="backup-status__row">
             <strong>{s.app_backup ? '🗂️' : '⚪'} The app's own backup (database, uploads, settings)</strong>
             <span>{s.app_backup ? ago(s.app_backup.at) : 'none yet'}</span>
+            <div className="backup-controls__row">
+              <button
+                type="button"
+                disabled={creating}
+                onClick={async () => {
+                  setCreating(true);
+                  setCreateMsg(null);
+                  try {
+                    const r = await api.post<{ ok: boolean; name: string; message: string }>('/settings/backup-create', {});
+                    setCreateMsg(`✅ ${r.message}`);
+                    void load();
+                  } catch (e2) {
+                    setCreateMsg(`❌ ${(e2 as Error).message}`);
+                  } finally {
+                    setCreating(false);
+                  }
+                }}
+              >
+                {creating ? '⏳ Creating…' : '📸 Create backup now'}
+              </button>
+            </div>
+            {createMsg && <span className="hint">{createMsg}</span>}
             <span className="hint">
-              In <code>server/data/backups/</code>. The nightly backup makes one each night. Without it, see <code>docs/BACKUP.md</code>.
+              A snapshot of the database, avatars, sounds and uploads. The nightly backup also makes one automatically when it's set up.
             </span>
           </div>
           <SystemBackupControls onChanged={() => void load()} />
