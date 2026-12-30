@@ -81,6 +81,7 @@ export function RaccoonBanditsPage() {
   }, [me?.id]);
 
   const highestLevel = save?.highestLevel ?? 0;
+  const [selectedWorld, setSelectedWorld] = useState(() => Math.min(Math.floor(highestLevel / 8), WORLDS.length - 1));
 
   const handleFinish = useCallback(async (result: RunResult) => {
     setPlaying(false);
@@ -89,13 +90,17 @@ export function RaccoonBanditsPage() {
       await api.post(`/games/${GAME}/play/${me.id}/result`, { score: result.score, acting_member_id: me.id });
       const best = save?.bestScores ?? {};
       best[result.levelIdx] = Math.max(best[result.levelIdx] ?? 0, result.score);
+      const newHighest = Math.max(save?.highestLevel ?? 0, result.levelIdx + 1);
       const newSave = {
         bestScores: best,
         totalCoins: (save?.totalCoins ?? 0) + result.coins,
-        highestLevel: Math.max(save?.highestLevel ?? 0, result.levelIdx + 1),
+        highestLevel: newHighest,
       };
       await api.put(`/games/${GAME}/play/${me.id}/save`, newSave);
       setSave(newSave);
+      // auto-advance to next world if the player just unlocked it
+      const newWorld = Math.floor(newHighest / 8);
+      if (newWorld > selectedWorld && newWorld < WORLDS.length) setSelectedWorld(newWorld);
     } catch {}
   }, [me?.id, save]);
 
@@ -276,37 +281,92 @@ export function RaccoonBanditsPage() {
         </div>
       </div>
 
-      {/* World / level selector */}
+      {/* World map — one world at a time */}
       <div style={{ marginBottom: 12 }}>
-        <h3 style={{ margin: '8px 0 4px' }}>Worlds</h3>
-        {WORLDS.map((world, wi) => (
-          <div key={wi} style={{ marginBottom: 8 }}>
-            <div style={{ fontWeight: 'bold', color: '#ccc', marginBottom: 4 }}>
-              {wi + 1}. {world.name}
+        {/* World navigation */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12, margin: '8px 0' }}>
+          <button
+            onClick={() => setSelectedWorld(w => Math.max(0, w - 1))}
+            disabled={selectedWorld === 0}
+            style={{ padding: '6px 12px', background: selectedWorld > 0 ? '#333' : '#1a1a1a', color: selectedWorld > 0 ? '#fff' : '#555',
+              border: '1px solid #555', borderRadius: 6, cursor: selectedWorld > 0 ? 'pointer' : 'default', fontSize: 16 }}>
+            ◀
+          </button>
+          <div style={{ flex: 1, textAlign: 'center' }}>
+            <div style={{ fontSize: 18, fontWeight: 'bold', color: '#fff' }}>
+              World {selectedWorld + 1}: {WORLDS[selectedWorld].name}
             </div>
-            <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-              {world.levels.map((lv, li) => {
-                const idx = wi * 8 + li;
-                const unlocked = idx <= highestLevel;
-                const isBoss = li === 7;
-                return (
-                  <button key={li} onClick={() => { if (unlocked) setLevelIdx(idx); }}
-                    disabled={!unlocked}
-                    style={{
-                      padding: '4px 8px', borderRadius: 4, fontSize: 11,
-                      background: idx === levelIdx ? '#4af' : unlocked ? '#333' : '#1a1a1a',
-                      color: unlocked ? '#fff' : '#555',
-                      border: isBoss ? '2px solid #f44' : '1px solid #555',
-                      cursor: unlocked ? 'pointer' : 'default',
-                      opacity: unlocked ? 1 : 0.5,
-                    }}>
-                    {wi + 1}-{li + 1}
-                  </button>
-                );
-              })}
+            <div style={{ fontSize: 12, color: '#888' }}>
+              {selectedWorld + 1} of {WORLDS.length}
+              {selectedWorld * 8 > highestLevel && ' 🔒 Complete the previous world to unlock'}
             </div>
           </div>
-        ))}
+          <button
+            onClick={() => setSelectedWorld(w => Math.min(WORLDS.length - 1, w + 1))}
+            disabled={selectedWorld >= WORLDS.length - 1 || (selectedWorld + 1) * 8 > highestLevel}
+            style={{ padding: '6px 12px',
+              background: selectedWorld < WORLDS.length - 1 && (selectedWorld + 1) * 8 <= highestLevel ? '#333' : '#1a1a1a',
+              color: selectedWorld < WORLDS.length - 1 && (selectedWorld + 1) * 8 <= highestLevel ? '#fff' : '#555',
+              border: '1px solid #555', borderRadius: 6,
+              cursor: selectedWorld < WORLDS.length - 1 && (selectedWorld + 1) * 8 <= highestLevel ? 'pointer' : 'default', fontSize: 16 }}>
+            ▶
+          </button>
+        </div>
+
+        {/* Level map for selected world */}
+        <div style={{ background: '#111', borderRadius: 10, padding: 12, border: '1px solid #333' }}>
+          {/* Path-style level map */}
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, justifyContent: 'center' }}>
+            {WORLDS[selectedWorld].levels.map((lv, li) => {
+              const idx = selectedWorld * 8 + li;
+              const unlocked = idx <= highestLevel;
+              const beaten = idx < highestLevel;
+              const isBoss = li === 7;
+              const selected = idx === levelIdx;
+              const worldLocked = selectedWorld * 8 > highestLevel;
+              const canClick = unlocked && !worldLocked;
+              return (
+                <div key={li} style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                  {li > 0 && <span style={{ color: beaten ? '#4a4' : '#333', fontSize: 10 }}>{'—'}</span>}
+                  <button
+                    onClick={() => { if (canClick) setLevelIdx(idx); }}
+                    disabled={!canClick}
+                    style={{
+                      width: 60, height: 60, borderRadius: isBoss ? 12 : '50%',
+                      display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
+                      gap: 2, cursor: canClick ? 'pointer' : 'default',
+                      background: selected ? '#2a4a6a' : beaten ? '#1a3a1a' : unlocked && !worldLocked ? '#1a1a2a' : '#0a0a0a',
+                      border: selected ? '3px solid #4af' : isBoss ? '2px solid #f44' : beaten ? '2px solid #4a4' : unlocked && !worldLocked ? '2px solid #446' : '2px solid #222',
+                      opacity: worldLocked ? 0.4 : 1,
+                      transition: 'all 0.15s',
+                    }}>
+                    <span style={{ fontSize: 14, fontWeight: 'bold', color: beaten ? '#4c4' : unlocked ? '#fff' : '#444' }}>
+                      {beaten ? '★' : !unlocked || worldLocked ? '🔒' : isBoss ? '💀' : `${li + 1}`}
+                    </span>
+                    <span style={{ fontSize: 8, color: beaten ? '#6a6' : unlocked ? '#aaa' : '#444', lineHeight: 1, textAlign: 'center' }}>
+                      {isBoss ? 'BOSS' : `${selectedWorld + 1}-${li + 1}`}
+                    </span>
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+          {/* Selected level info */}
+          {(() => {
+            const wi = selectedWorld;
+            const li = levelIdx - wi * 8;
+            if (li >= 0 && li < 8) {
+              const lv = WORLDS[wi].levels[li];
+              return (
+                <div style={{ textAlign: 'center', marginTop: 10, color: '#ccc', fontSize: 13 }}>
+                  <strong>{lv.name}</strong>
+                  {lv.style !== 'overground' && <span style={{ color: '#888', marginLeft: 8 }}>({lv.style})</span>}
+                </div>
+              );
+            }
+            return null;
+          })()}
+        </div>
       </div>
 
       {/* Play button */}

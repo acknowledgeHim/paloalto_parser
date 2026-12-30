@@ -855,6 +855,63 @@ function generateLevel(worldIdx: number, levelIdx: number): BuildResult {
     }
   }
 
+  // ── reachability validation: ensure no enclosed traps between spawn and flag ──
+  // Walk column-by-column and verify there's always a clear horizontal path.
+  // A column is "passable" if there's at least a 2-tile-high air gap above ground.
+  // If blocked, punch through the obstruction.
+  {
+    const flagCol = W - 12;
+    for (let x = 4; x < flagCol; x++) {
+      const gr2 = heightMap[x];
+      if (gr2 >= LEVEL_ROWS) continue; // gap in ground, passable by jumping
+      // find lowest clear row above ground where player can walk (need 2 tiles clear)
+      let passable = false;
+      for (let y = Math.max(0, gr2 - 6); y <= gr2 - 1; y++) {
+        if (y + 1 < LEVEL_ROWS &&
+            !isSolid(grid[y][x]) && !isSolid(grid[y + 1][x]) &&
+            !isSolid(grid[y][x]) && !isSolid(grid[Math.max(0, y - 1)][x])) {
+          passable = true;
+          break;
+        }
+      }
+      if (!passable && gr2 > 2 && gr2 < LEVEL_ROWS) {
+        // column is blocked — clear 3 tiles above ground level to open a path
+        for (let y = gr2 - 3; y < gr2; y++) {
+          if (y >= 0 && y < LEVEL_ROWS) {
+            const t = grid[y][x];
+            if (isSolid(t) && t !== Tile.GRASS && t !== Tile.ICE && t !== Tile.GROUND) {
+              grid[y][x] = Tile.AIR;
+            }
+          }
+        }
+        // also remove any entities that were placed inside the now-cleared area
+        for (let ei = ents.length - 1; ei >= 0; ei--) {
+          const e = ents[ei];
+          const etx = Math.floor(e.x / T);
+          if (etx === x) {
+            const ety = Math.floor(e.y / T);
+            if (ety >= gr2 - 3 && ety < gr2) ents.splice(ei, 1);
+          }
+        }
+      }
+    }
+
+    // Also ensure the 8 columns before the flag are completely clear above ground
+    // (no pipes, bricks, or stone that could box the player in near the goal)
+    for (let x = Math.max(0, flagCol - 8); x < flagCol; x++) {
+      const gr2 = heightMap[x];
+      if (gr2 >= LEVEL_ROWS) continue;
+      for (let y = Math.max(0, gr2 - 5); y < gr2; y++) {
+        const t = grid[y][x];
+        if (t === Tile.PIPE_TL || t === Tile.PIPE_TR || t === Tile.PIPE_L || t === Tile.PIPE_R ||
+            t === Tile.WARP_PIPE_TL || t === Tile.WARP_PIPE_TR ||
+            t === Tile.BRICK || t === Tile.STONE) {
+          grid[y][x] = Tile.AIR;
+        }
+      }
+    }
+  }
+
   // flag and castle
   const flagX = W - 12;
   const fgr = groundAt(flagX);
@@ -1033,8 +1090,9 @@ export function stepPlayer(p: Player, input: Input, level: Level, dt: number): {
       // flat ground slide — decelerate gradually
       p.vx *= (1 - 1.5 * dt);
     }
-  } else if (input.down && p.onGround && p.power !== 'small') {
-    p.ducking = true; p.h = PH_SMALL;
+  } else if (input.down && p.onGround) {
+    p.ducking = true;
+    p.h = p.power === 'small' ? PH_SMALL : PH_SMALL;
   } else if (p.ducking) {
     p.ducking = false; p.h = ph; p.y -= (ph - PH_SMALL);
   } else {

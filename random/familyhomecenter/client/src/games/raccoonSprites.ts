@@ -28,7 +28,7 @@ function lighten(hex: string, amt: number): string {
 
 // ── Raccoon player ──────────────────────────────────────────────
 
-export type RaccoonFrame = 'stand' | 'walk1' | 'walk2' | 'jump';
+export type RaccoonFrame = 'stand' | 'walk1' | 'walk2' | 'jump' | 'duck';
 
 export function drawRaccoonSprite(
   c: C, gx: number, gy: number, gw: number, gh: number,
@@ -52,6 +52,48 @@ export function drawRaccoonSprite(
   const muzzle = lighten(fur, 100);
 
   const big = gh > 20;
+  const isDuck = frame === 'duck';
+
+  if (isDuck) {
+    // squished duck pose: compress body downward
+    const headR = w * 0.34;
+    const headCY = h * 0.55;
+    // tail (behind)
+    c.fillStyle = furLight; elli(c, w * 0.85, h * 0.6, w * 0.08, h * 0.06);
+    c.fillStyle = '#303038'; elli(c, w * 0.9, h * 0.58, w * 0.06, h * 0.05);
+    // body — wide and flat
+    c.fillStyle = fur; elli(c, cx, h * 0.7, w * 0.38, h * 0.18);
+    c.fillStyle = belly; elli(c, cx, h * 0.72, w * 0.22, h * 0.12);
+    // head — lowered
+    c.fillStyle = fur; circ(c, cx, headCY, headR);
+    c.fillStyle = furLight; circ(c, cx, headCY + headR * 0.1, headR * 0.75);
+    // ears
+    tri(c, cx - headR * 0.65, headCY - headR * 0.3, cx - headR * 0.85, headCY - headR - headR * 0.3, cx - headR * 0.1, headCY - headR * 0.5);
+    tri(c, cx + headR * 0.65, headCY - headR * 0.3, cx + headR * 0.85, headCY - headR - headR * 0.3, cx + headR * 0.1, headCY - headR * 0.5);
+    c.fillStyle = '#c88';
+    tri(c, cx - headR * 0.6, headCY - headR * 0.35, cx - headR * 0.75, headCY - headR - headR * 0.15, cx - headR * 0.2, headCY - headR * 0.5);
+    tri(c, cx + headR * 0.6, headCY - headR * 0.35, cx + headR * 0.75, headCY - headR - headR * 0.15, cx + headR * 0.2, headCY - headR * 0.5);
+    // mask
+    c.fillStyle = mask; elli(c, cx, headCY - headR * 0.15, headR * 0.95, headR * 0.32);
+    // eyes
+    const eyeSpacing = headR * 0.4, eyeR = headR * 0.22;
+    c.fillStyle = '#fff';
+    elli(c, cx - eyeSpacing, headCY - headR * 0.15, eyeR * 1.1, eyeR * 1.3);
+    elli(c, cx + eyeSpacing, headCY - headR * 0.15, eyeR * 1.1, eyeR * 1.3);
+    c.fillStyle = '#111';
+    circ(c, cx - eyeSpacing + eyeR * 0.15, headCY - headR * 0.15 + eyeR * 0.15, eyeR * 0.55);
+    circ(c, cx + eyeSpacing + eyeR * 0.15, headCY - headR * 0.15 + eyeR * 0.15, eyeR * 0.55);
+    // muzzle & nose
+    c.fillStyle = muzzle; elli(c, cx, headCY + headR * 0.35, headR * 0.45, headR * 0.3);
+    c.fillStyle = '#222'; elli(c, cx, headCY + headR * 0.18, headR * 0.12, headR * 0.09);
+    // feet poking out
+    c.fillStyle = '#353540';
+    elli(c, cx - w * 0.2, h * 0.88, w * 0.1, h * 0.05);
+    elli(c, cx + w * 0.2, h * 0.88, w * 0.1, h * 0.05);
+    c.restore();
+    return;
+  }
+
   const headR = w * 0.36;
   const headCY = big ? h * 0.18 : h * 0.28;
 
@@ -851,8 +893,12 @@ export function drawItemSprite(c: C, gx: number, gy: number, gw: number, gh: num
   c.restore();
 }
 
-export function walkFrame(time: number, vx: number, onGround: boolean, _vy: number): RaccoonFrame {
+export function walkFrame(time: number, vx: number, onGround: boolean, _vy: number, ducking = false): RaccoonFrame {
+  if (ducking && onGround) return 'duck';
   if (!onGround) return 'jump';
   if (Math.abs(vx) < 0.3) return 'stand';
-  return Math.floor(time * 6) % 2 === 0 ? 'walk1' : 'walk2';
+  // speed-proportional walk cycle: faster movement = faster legs, but capped
+  const speed = Math.abs(vx);
+  const rate = 1.5 + Math.min(speed / 80, 2.5); // 1.5–4 cycles/sec instead of fixed 6
+  return Math.floor(time * rate) % 2 === 0 ? 'walk1' : 'walk2';
 }

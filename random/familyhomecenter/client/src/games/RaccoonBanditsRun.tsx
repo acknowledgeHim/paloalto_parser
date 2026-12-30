@@ -1335,7 +1335,7 @@ export function RaccoonBanditsRun({ mode, levelIdx, onFinish, netSync, remoteNam
         const color = i === 0 ? (CHARACTERS[characterIdx]?.color ?? PLAYER_COLORS[0]) : PLAYER_COLORS[i % PLAYER_COLORS.length];
         const isBig = p.power !== 'small';
         const ph = isBig ? PH_BIG : PH_SMALL;
-        const pFrame = walkFrame(timeRef.current, p.vx, p.onGround, p.vy);
+        const pFrame = walkFrame(timeRef.current, p.vx, p.onGround, p.vy, p.ducking);
 
         if (p.invTimer > 0 && Math.floor(p.invTimer * 10) % 2 === 0) {
           ctx.globalAlpha = 0.4;
@@ -1344,7 +1344,6 @@ export function RaccoonBanditsRun({ mode, levelIdx, onFinish, netSync, remoteNam
           ctx.globalAlpha = 0.7 + Math.sin(timeRef.current * 10) * 0.3;
         }
 
-        // when sliding, use a different visual
         const actualFrame = p.sliding ? 'walk2' as const : pFrame;
         drawRaccoonSprite(ctx, px, py, PW, ph, color, actualFrame, p.facing === 'right');
         ctx.globalAlpha = 1;
