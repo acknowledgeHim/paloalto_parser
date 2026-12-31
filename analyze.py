@@ -179,7 +179,7 @@ def _import_analyzer(platform: str):
         return cisco_nxos_analyzer, _make_runner_generic(cisco_nxos_analyzer, "NXOSParser")
     elif platform == "juniper":
         import juniper_junos_analyzer
-        return juniper_junos_analyzer, _make_runner_generic(juniper_junos_analyzer, "JunosParser")
+        return juniper_junos_analyzer, _make_runner_generic(juniper_junos_analyzer, "JunOSParser")
     elif platform == "aruba_cx":
         import aruba_cx_analyzer
         return aruba_cx_analyzer, _make_runner_aruba(aruba_cx_analyzer)
