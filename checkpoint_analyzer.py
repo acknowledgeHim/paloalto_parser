@@ -1757,6 +1757,55 @@ class ExcelReporter:
             row += 1
         self._set_widths(ws, [12, 40, 24, 14, 55, 55])
 
+    # ── SCF Mapping ─────────────────────────────────────────────────────────
+    def _sheet_scf_mapping(self):
+        ws = self.wb.create_sheet("SCF Mapping")
+        ws.sheet_view.showGridLines = False
+        SCF_HDR = "1A5C3A"
+        ws.merge_cells("A1:F1")
+        t = ws["A1"]
+        t.value = "Secure Controls Framework (SCF) — Finding Cross-Reference"
+        t.font = Font(name="Calibri", bold=True, size=14, color="FFFFFF")
+        t.fill = _fill(SCF_HDR)
+        t.alignment = _align("center", wrap=False)
+        ws.row_dimensions[1].height = 36
+        ws.merge_cells("A2:F2")
+        s = ws["A2"]
+        s.value = "Each SCF control with at least one finding from this config."
+        s.font = _font(italic=True, color=C["info"], size=9)
+        s.fill = _fill("F2F2F2")
+        s.alignment = _align("center", wrap=False)
+        ws.row_dimensions[2].height = 16
+
+        scf_issues: dict[str, list[dict]] = defaultdict(list)
+        for iss in self.p.issues:
+            for sid in iss.get("scf_ids", []):
+                scf_issues[sid].append(iss)
+
+        def _scf_sort_key(k):
+            m = re.match(r'^([A-Z]+)-(\d+)(?:\.(\d+))?$', k)
+            if m:
+                return (m.group(1), int(m.group(2)), int(m.group(3) or 0))
+            return (k, 0, 0)
+
+        row = 4
+        for scf_id in sorted(scf_issues.keys(), key=_scf_sort_key):
+            issues_for_scf = sorted(scf_issues[scf_id],
+                                     key=lambda x: self.SEV_ORDER.get(x["severity"], 9))
+            count = len(issues_for_scf)
+            ws.merge_cells(f"A{row}:F{row}")
+            hc = ws.cell(row=row, column=1,
+                         value=f"SCF {scf_id}  [{count} finding{'s' if count != 1 else ''}]")
+            hc.font = Font(name="Calibri", bold=True, size=11, color="FFFFFF")
+            hc.fill = _fill(SCF_HDR)
+            hc.alignment = _align("left", wrap=False)
+            hc.border = THIN
+            ws.row_dimensions[row].height = 24
+            row += 1
+            row = self._mapping_rows(ws, row, issues_for_scf)
+            row += 1
+        self._set_widths(ws, [12, 40, 24, 14, 55, 55])
+
     def _mapping_rows(self, ws, row, issues_for):
         if not issues_for:
             ws.merge_cells(f"A{row}:F{row}")
@@ -1808,6 +1857,7 @@ class ExcelReporter:
         self._sheet_export()
         self._sheet_cis_mapping()
         self._sheet_pci_mapping()
+        self._sheet_scf_mapping()
         self.wb.save(self.out)
 
 

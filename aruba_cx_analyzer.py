@@ -2124,6 +2124,91 @@ class ExcelReporter:
 
         self._set_widths(ws, [12, 34, 30, 12, 60, 60])
 
+    # ── SCF Mapping ──────────────────────────────────────────────────────────
+    def _sheet_scf_mapping(self):
+        ws = self.wb.create_sheet("SCF Mapping")
+        ws.sheet_view.showGridLines = False
+        SCF_HDR = "1A5C3A"
+
+        ws.merge_cells("A1:F1")
+        t = ws["A1"]
+        t.value = "Secure Controls Framework (SCF) — Finding Cross-Reference"
+        t.font  = Font(name="Calibri", bold=True, size=14, color="FFFFFF")
+        t.fill  = _fill(SCF_HDR)
+        t.alignment = _align("center", wrap=False)
+        ws.row_dimensions[1].height = 36
+
+        ws.merge_cells("A2:F2")
+        s = ws["A2"]
+        s.value = "Each SCF control with at least one finding from this config."
+        s.font  = _font(italic=True, color=C["info"], size=9)
+        s.fill  = _fill("F2F2F2")
+        s.alignment = _align("center", wrap=False)
+        ws.row_dimensions[2].height = 16
+
+        from collections import defaultdict as _dd
+        scf_issues: dict[str, list[dict]] = _dd(list)
+        for iss in self.p.issues:
+            for sid in iss.get("scf_ids", []):
+                scf_issues[sid].append(iss)
+
+        SEV_ORDER  = self.SEV_ORDER
+        SEV_COLORS = self.SEV_COLORS
+
+        def _scf_sort_key(k):
+            m = re.match(r'^([A-Z]+)-(\d+)(?:\.(\d+))?$', k)
+            if m:
+                return (m.group(1), int(m.group(2)), int(m.group(3) or 0))
+            return (k, 0, 0)
+
+        row = 4
+        for scf_id in sorted(scf_issues.keys(), key=_scf_sort_key):
+            issues_for_scf = sorted(scf_issues[scf_id],
+                                    key=lambda x: SEV_ORDER.get(x["severity"], 9))
+            count = len(issues_for_scf)
+            ws.merge_cells(f"A{row}:F{row}")
+            hc = ws.cell(row=row, column=1,
+                         value=f"SCF {scf_id}  [{count} finding{'s' if count != 1 else ''}]")
+            hc.font  = Font(name="Calibri", bold=True, size=11, color="FFFFFF")
+            hc.fill  = _fill(SCF_HDR)
+            hc.alignment = _align("left", wrap=False)
+            hc.border = THIN
+            ws.row_dimensions[row].height = 24
+            row += 1
+
+            sub_hdrs = ["Severity", "Category", "Object / Interface",
+                        "Config Line", "Description", "Recommendation"]
+            for col, h in enumerate(sub_hdrs, 1):
+                c = ws.cell(row=row, column=col, value=h)
+                c.font = _font(bold=True, color="FFFFFF"); c.fill = _fill("2E4057")
+                c.alignment = _align("center", wrap=False); c.border = THIN
+            ws.row_dimensions[row].height = 20
+            row += 1
+            for iss in issues_for_scf:
+                sev = iss["severity"]
+                fg, bg = SEV_COLORS[sev]
+                rb = C["alt_row"] if row % 2 == 0 else None
+                vals = [sev, iss["category"], iss["object"],
+                        iss.get("line", ""), iss["description"], iss["recommendation"]]
+                for col, val in enumerate(vals, 1):
+                    c = ws.cell(row=row, column=col, value=val)
+                    c.border = THIN
+                    if col == 1:
+                        c.fill = _fill(bg); c.font = _font(bold=True, color=fg)
+                        c.alignment = _align("center")
+                    elif col == 4:
+                        c.font = _font(color=C["info"], size=9)
+                        c.alignment = _align("center")
+                        if rb: c.fill = _fill(rb)
+                    else:
+                        c.font = _font(); c.alignment = _align()
+                        if rb: c.fill = _fill(rb)
+                ws.row_dimensions[row].height = 36
+                row += 1
+            row += 1
+
+        self._set_widths(ws, [12, 34, 30, 12, 60, 60])
+
     # ── Save ──────────────────────────────────────────────────────────────────
     def save(self):
         self._sheet_summary()
@@ -2134,6 +2219,7 @@ class ExcelReporter:
         self._sheet_issues()
         self._sheet_cis_mapping()
         self._sheet_pci_mapping()
+        self._sheet_scf_mapping()
         self.wb.save(self.out)
 
 
