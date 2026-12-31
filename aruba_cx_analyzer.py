@@ -1,8 +1,16 @@
 #!/usr/bin/env python3
 """
 Aruba CX Switch Configuration Analyzer
-Parses AOS-CX running-config (show running-config) and produces an Excel
-security audit report with CIS Controls v8 mapping.
+Parses AOS-CX running-config (show running-config), checks it against the
+CIS HPE Aruba Networking CX Switch v1.0.1 Benchmark and the repo's own
+vendor-neutral checks (vulns.txt), maps every finding to CIS Controls v8.1,
+PCI DSS v4.0.1, SCF 2026.3, and exports findings + config inventory to Excel
+(same layout as pa_analyzer.py / fortigate_analyzer.py / checkpoint_analyzer.py /
+cisco_ios_analyzer.py).
+
+CIS benchmark: titles, rationale, remediation and reference data come from the
+Tenable .audit files bundled in audits.tar.gz. The checks are evaluated
+natively here, not by replaying the .audit regexes.
 
 Designed for AOS-CX 10.x on CX 6300 / 6400 / 8xxx series.
 
@@ -11,9 +19,13 @@ Usage:
     python aruba_cx_analyzer.py running-config.txt -o audit.xlsx
 """
 
+from __future__ import annotations
+
+import json
 import re
 import os
 import sys
+import tarfile
 import argparse
 from collections import defaultdict
 from datetime import datetime
@@ -25,6 +37,151 @@ try:
 except ImportError:
     print("ERROR: openpyxl is required.  Run:  pip install openpyxl")
     sys.exit(1)
+
+
+# ── vulns.txt (shared vendor-agnostic vulnerability taxonomy) ────────────────
+def _load_vulns(path: str) -> dict[int, str]:
+    vulns: dict[int, str] = {}
+    try:
+        with open(path, encoding="utf-8") as fh:
+            for vuln_id, line in enumerate(fh, 1):
+                text = line.strip()
+                if text:
+                    vulns[vuln_id] = text
+        return vulns
+    except FileNotFoundError:
+        return vulns
+
+
+_VULNS: dict[int, str] | None = None
+
+
+def _find_vulns_file() -> dict[int, str]:
+    global _VULNS
+    if _VULNS is not None:
+        return _VULNS
+    for path in (os.path.join(os.path.dirname(os.path.abspath(__file__)), "vulns.txt"),
+                 os.path.join(os.getcwd(), "vulns.txt")):
+        vulns = _load_vulns(path)
+        if vulns:
+            _VULNS = vulns
+            return vulns
+    print("[!] Warning: vulns.txt not found — Vuln column will be empty. "
+          "Place vulns.txt alongside aruba_cx_analyzer.py.")
+    _VULNS = {}
+    return _VULNS
+
+
+# ── vuln_controls.json ───────────────────────────────────────────────────────
+_VULN_CONTROLS: dict[int, dict] | None = None
+
+
+def _vuln_controls() -> dict[int, dict]:
+    global _VULN_CONTROLS
+    if _VULN_CONTROLS is not None:
+        return _VULN_CONTROLS
+    _VULN_CONTROLS = {}
+    vulns = _find_vulns_file()
+    for path in (os.path.join(os.path.dirname(os.path.abspath(__file__)), "vuln_controls.json"),
+                 os.path.join(os.getcwd(), "vuln_controls.json")):
+        try:
+            with open(path, encoding="utf-8") as fh:
+                data = json.load(fh)
+        except (FileNotFoundError, ValueError):
+            continue
+        stale = []
+        for key, entry in data.get("vulns", {}).items():
+            vid = int(key)
+            if vulns.get(vid, "").casefold() != entry.get("vuln", "").casefold():
+                stale.append(vid)
+                continue
+            _VULN_CONTROLS[vid] = entry
+        if stale:
+            print(f"[!] Warning: vuln_controls.json entries {stale} don't match vulns.txt — "
+                  "those findings use their per-check framework mappings.")
+        for cid, desc in data.get("cis_v8_desc", {}).items():
+            CIS_CTRL_DESC.setdefault(cid, desc)
+        for pid, desc in data.get("pci_dss_desc", {}).items():
+            PCI_DSS_DESC.setdefault(pid, desc)
+        return _VULN_CONTROLS
+    print("[!] Warning: vuln_controls.json not found — framework columns use "
+          "per-check mappings. Place vuln_controls.json alongside aruba_cx_analyzer.py.")
+    return _VULN_CONTROLS
+
+
+# ── audits.tar.gz locator ───────────────────────────────────────────────────
+_TAR_SEARCH_SKIP_DIRS = {"__pycache__", "node_modules", "venv", ".venv", ".git"}
+
+
+def _find_audits_tar() -> str | None:
+    roots = list(dict.fromkeys([os.path.dirname(os.path.abspath(__file__)), os.getcwd()]))
+    for base in roots:
+        direct = os.path.join(base, "audits.tar.gz")
+        if os.path.isfile(direct):
+            return direct
+    for base in roots:
+        for root, dirs, files in os.walk(base):
+            dirs[:] = [d for d in dirs if d not in _TAR_SEARCH_SKIP_DIRS and not d.startswith(".")]
+            if "audits.tar.gz" in files:
+                return os.path.join(root, "audits.tar.gz")
+    return None
+
+
+# ── CIS .audit catalog parser ───────────────────────────────────────────────
+def _extract_quoted(field: str, block: str) -> str | None:
+    m = re.search(rf'(?m)^\s*{field}\s*:\s*"((?:[^"\\]|\\.)*)"', block, re.DOTALL)
+    if not m:
+        return None
+    return m.group(1).replace('\\\\\\"', '"').replace('\\"', '"').replace("\\\\", "\\")
+
+
+def _first_para(text: str) -> str:
+    paras = [p.strip() for p in text.split("\n\n") if p.strip()]
+    return re.sub(r'\s+', ' ', paras[0]) if paras else ""
+
+
+def _parse_aruba_audit(content: str, level: str) -> dict[str, dict]:
+    out: dict[str, dict] = {}
+    blocks = re.findall(r'<(item|custom_item|report)[^>]*>(.*?)</\1>', content, re.DOTALL)
+    for _kind, block in blocks:
+        desc = _extract_quoted("description", block) or ""
+        m = re.match(r'^(\d+(?:\.\d+)*)\s+(.*)$', desc.strip())
+        if not m:
+            continue
+        cid, title = m.group(1), re.sub(r'\s+', ' ', m.group(2)).strip()
+        info = _extract_quoted("info", block) or ""
+        if cid in out and out[cid]["info"]:
+            continue
+        solution = (_extract_quoted("solution", block) or "").strip()
+        impact = ""
+        if "\nImpact:" in solution:
+            solution, impact = solution.split("\nImpact:", 1)
+        out[cid] = {
+            "level": level, "title": title,
+            "info": _first_para(info),
+            "solution": solution.strip(),
+            "impact": impact.strip(),
+            "reference": _extract_quoted("reference", block) or "",
+        }
+    return out
+
+
+def _refs_from_reference(reference: str, tag: str) -> list[str]:
+    ids = set(re.findall(rf'(?:^|,){re.escape(tag)}\|([\d.]+)', reference))
+    return sorted(ids, key=_id_key)
+
+
+def _id_key(cid: str) -> tuple:
+    return tuple(int(p) for p in cid.split(".") if p.isdigit())
+
+
+# ── CIS Aruba CX Audit file members ────────────────────────────────────────
+CIS_AUDIT_MEMBERS = {
+    "L1": "portal_audits/ArubaOS/CIS_HPE_Aruba_Networking_CX_Switch_v1.0.1_L1.audit",
+    "L2": "portal_audits/ArubaOS/CIS_HPE_Aruba_Networking_CX_Switch_v1.0.1_L2.audit",
+}
+
+CIS_BENCHMARK_NAME = "CIS HPE Aruba Networking CX Switch v1.0.1 Benchmark"
 
 
 # ── CIS Controls v8 mapping ───────────────────────────────────────────────────
@@ -254,6 +411,206 @@ def _scf_label(ctrl_ids: list[str]) -> str:
     return " · ".join(ctrl_ids)
 
 
+# ── CIS HPE Aruba Networking CX Switch v1.0.1 — built-in catalog ───────────
+CIS_CATALOG: dict[str, tuple[str, str]] = {
+    "1.1.1":   ("L1", "Create security user group"),
+    "1.1.2":   ("L1", "Securing Password Entry"),
+    "1.1.3":   ("L1", "Hardening Password Rules"),
+    "1.1.4":   ("L1", "Set an Export Password"),
+    "1.1.6":   ("L1", "Default admin account password"),
+    "1.1.7":   ("L1", "RBAC - Customer defined local user groups"),
+    "1.1.8":   ("L1", "Session Management"),
+    "1.1.9":   ("L1", "Verifying Telnet Server is Disabled"),
+    "1.2.1":   ("L2", "SSH Public Key Authentication"),
+    "1.2.2":   ("L1", "SSH Allow List"),
+    "1.2.4":   ("L1", "Recommended Ciphers, MACs, and Algorithms"),
+    "1.2.6":   ("L1", "SSH Server Key"),
+    "1.3.1":   ("L1", "NTP Authentication"),
+    "1.3.2":   ("L1", "Configuring Time Services"),
+    "1.4.1.1": ("L1", "Non Default Community Names, Access Rights & ACL"),
+    "1.4.2.1": ("L2", "SNMP V3"),
+    "1.4.3":   ("L2", "SNMP Traps"),
+    "1.5.1.1": ("L2", "Radius Server Configuration"),
+    "1.5.1.2": ("L2", "TACACS Server Configuration"),
+    "1.5.2.1": ("L2", "Default & Fallback Local Authentication"),
+    "1.5.2.2": ("L2", "Limit Login Attempts"),
+    "1.5.2.3": ("L2", "Remote Authentication - RADIUS/RadSec/TACACS+"),
+    "1.5.3.1": ("L1", "Local Authorization"),
+    "1.5.3.2": ("L2", "Remote Authorization"),
+    "1.5.4.1": ("L1", "Local Accounting"),
+    "1.5.4.2": ("L2", "Remote Accounting"),
+    "1.5.5":   ("L2", "Per User Management Interface Enablement"),
+    "1.5.6":   ("L2", "Login Privilege Elevation for Administrators"),
+    "1.6.1":   ("L2", "TLS Check Key Usage"),
+    "1.6.2":   ("L2", "TLS Minimum Version"),
+    "1.7.1":   ("L1", "Firmware Validation"),
+    "1.8.1.1": ("L1", "SFTP and SCP"),
+    "1.9.1":   ("L1", "https-server default enablement"),
+    "1.9.2":   ("L1", "https-server idle session management"),
+    "1.10.1":  ("L1", "ServiceOS Password"),
+    "1.12":    ("L1", "Login Banner"),
+    "1.13":    ("L1", "Schedule Configuration Backup Job"),
+    "1.14":    ("L1", "Create Hostname"),
+    "2.1.1":   ("L2", "Disable USB and Bluetooth on Device"),
+    "2.1.2":   ("L1", "Front Panel Security"),
+    "2.1.3":   ("L1", "Disable Unused Physical Interfaces"),
+    "4.1.1":   ("L2", "Control Plane Policing"),
+    "4.2.1":   ("L1", "Spaning Tree BPDU Protect"),
+    "4.2.2":   ("L1", "Spanning Tree Root Protect"),
+    "4.3.1":   ("L2", "Control Plane ACL Management"),
+}
+
+NO_VULN = 0
+
+SEVERITY_BY_CIS_ID: dict[str, str] = {
+    "1.1.1": "HIGH", "1.1.2": "MEDIUM", "1.1.3": "MEDIUM", "1.1.4": "MEDIUM",
+    "1.1.6": "CRITICAL", "1.1.7": "MEDIUM", "1.1.8": "MEDIUM", "1.1.9": "HIGH",
+    "1.2.1": "MEDIUM", "1.2.2": "MEDIUM", "1.2.4": "MEDIUM", "1.2.6": "MEDIUM",
+    "1.3.1": "MEDIUM", "1.3.2": "MEDIUM",
+    "1.4.1.1": "HIGH", "1.4.2.1": "MEDIUM", "1.4.3": "LOW",
+    "1.5.1.1": "MEDIUM", "1.5.1.2": "MEDIUM",
+    "1.5.2.1": "MEDIUM", "1.5.2.2": "MEDIUM", "1.5.2.3": "MEDIUM",
+    "1.5.3.1": "MEDIUM", "1.5.3.2": "MEDIUM",
+    "1.5.4.1": "MEDIUM", "1.5.4.2": "MEDIUM",
+    "1.5.5": "MEDIUM", "1.5.6": "MEDIUM",
+    "1.6.1": "MEDIUM", "1.6.2": "MEDIUM",
+    "1.7.1": "INFO", "1.8.1.1": "MEDIUM",
+    "1.9.1": "MEDIUM", "1.9.2": "MEDIUM", "1.10.1": "HIGH",
+    "1.12": "LOW", "1.13": "LOW", "1.14": "LOW",
+    "2.1.1": "MEDIUM", "2.1.2": "LOW", "2.1.3": "LOW",
+    "4.1.1": "MEDIUM", "4.2.1": "MEDIUM", "4.2.2": "LOW", "4.3.1": "MEDIUM",
+}
+
+VULN_BY_CIS_ID: dict[str, int] = {
+    "1.1.1": 39, "1.1.2": 2, "1.1.3": 28, "1.1.4": 2,
+    "1.1.6": 2, "1.1.7": 39, "1.1.8": 23, "1.1.9": 40,
+    "1.2.1": 33, "1.2.2": 52, "1.2.4": 33, "1.2.6": 33,
+    "1.3.1": 7, "1.3.2": 56,
+    "1.4.1.1": 53, "1.4.2.1": 53, "1.4.3": 53,
+    "1.5.1.1": 39, "1.5.1.2": 39,
+    "1.5.2.1": 39, "1.5.2.2": 27, "1.5.2.3": 39,
+    "1.5.3.1": 39, "1.5.3.2": 39,
+    "1.5.4.1": 32, "1.5.4.2": 32,
+    "1.5.5": 52, "1.5.6": 39,
+    "1.6.1": 33, "1.6.2": 33,
+    "1.7.1": 3, "1.8.1.1": 40,
+    "1.9.1": 40, "1.9.2": 23, "1.10.1": 2,
+    "1.12": 48, "1.13": NO_VULN, "1.14": 4,
+    "2.1.1": 54, "2.1.2": 40, "2.1.3": 43,
+    "4.1.1": NO_VULN, "4.2.1": 42, "4.2.2": 42, "4.3.1": 52,
+}
+
+CIS_V8_BY_CIS_ID: dict[str, list[str]] = {
+    "1.1.1": ["5.1"], "1.1.2": ["3.11"], "1.1.3": ["4.7", "5.2"], "1.1.4": ["4.7"],
+    "1.1.6": ["4.7"], "1.1.7": ["3.12", "5.1"], "1.1.8": ["4.3"], "1.1.9": ["4.4", "4.5"],
+    "1.2.1": ["3.10", "3.11"], "1.2.2": ["3.3", "3.13"], "1.2.4": ["3.6", "3.10", "3.11", "16.11"],
+    "1.2.6": ["3.10", "3.11", "16.11"],
+    "1.3.1": ["3.10", "3.11", "16.11"], "1.3.2": ["8.4"],
+    "1.4.1.1": ["3.3", "3.13"], "1.4.2.1": ["16.11"], "1.4.3": ["8.2", "8.11"],
+    "1.5.1.1": ["5.6"], "1.5.1.2": ["5.6"],
+    "1.5.2.1": ["5.1"], "1.5.2.2": ["5.2"], "1.5.2.3": ["13.5"],
+    "1.5.3.1": ["5.6"], "1.5.3.2": ["5.6"],
+    "1.5.4.1": ["8.2", "8.5"], "1.5.4.2": ["8.2", "8.5"],
+    "1.5.5": ["5.4", "12.8"], "1.5.6": ["5.4"],
+    "1.6.1": ["3.10", "3.11"], "1.6.2": ["3.10"],
+    "1.7.1": ["2.3", "7.3", "7.4", "12.1"], "1.8.1.1": ["3.10", "4.4", "4.5"],
+    "1.9.1": ["4.4", "4.5"], "1.9.2": ["4.3"], "1.10.1": ["4.7", "5.2"],
+    "1.12": ["4.2"], "1.13": ["11.2", "11.4"], "1.14": ["4.2"],
+    "2.1.1": ["3.9", "4.8"], "2.1.2": ["4.8"], "2.1.3": ["3.12", "3.13"],
+    "4.1.1": ["3.13"], "4.2.1": ["7.5", "7.6", "13.5"], "4.2.2": ["13.5"], "4.3.1": ["3.3", "3.13"],
+}
+
+PCI_BY_CIS_ID: dict[str, list[str]] = {
+    "1.1.2": ["3.3.2", "3.5.1"], "1.1.8": ["8.2.8"],
+    "1.1.9": ["1.2.1", "1.4.1"],
+    "1.2.1": ["2.2.7", "3.3.2", "3.5.1", "4.2.1"],
+    "1.2.2": ["7.2.1", "7.2.2"],
+    "1.2.4": ["2.2.7", "3.3.2", "3.5.1", "4.2.1"],
+    "1.2.6": ["2.2.7", "3.3.2", "3.5.1", "4.2.1"],
+    "1.3.1": ["2.2.7", "3.3.2", "3.5.1", "4.2.1"],
+    "1.4.1.1": ["7.2.1", "7.2.2"],
+    "1.5.2.3": ["1.2.1", "1.4.1"],
+    "1.5.4.1": ["10.2.2"], "1.5.4.2": ["10.2.2"],
+    "1.5.5": ["7.2.1", "7.2.2"], "1.5.6": ["7.2.1", "7.2.2"],
+    "1.6.1": ["2.2.7", "3.3.2", "3.5.1", "4.2.1"],
+    "1.6.2": ["2.2.7", "4.2.1"],
+    "1.7.1": ["6.3", "6.3.1", "6.3.3"],
+    "1.8.1.1": ["1.2.1", "1.4.1", "2.2.7", "4.2.1"],
+    "1.9.1": ["1.2.1", "1.4.1"], "1.9.2": ["8.2.8"],
+    "4.2.1": ["1.2.1", "1.4.1", "6.3", "6.3.1"],
+    "4.3.1": ["7.2.1", "7.2.2"],
+}
+
+SCF_BY_CIS_ID: dict[str, list[str]] = {
+    "1.1.1": ["IAC-07"], "1.1.2": ["IAC-14"], "1.1.3": ["IAC-15", "IAC-15.1"],
+    "1.1.4": ["IAC-14"], "1.1.6": ["IAC-14.4"], "1.1.7": ["IAC-07", "IAC-10"],
+    "1.1.8": ["CFG-04.5"], "1.1.9": ["CFG-03", "CRY-05"],
+    "1.2.1": ["CRY-04", "CRY-05"], "1.2.2": ["NET-09", "NET-06.1"],
+    "1.2.4": ["CRY-04", "CRY-05"], "1.2.6": ["CRY-04"],
+    "1.3.1": ["MON-11.1", "CRY-06"], "1.3.2": ["MON-11.1", "SEA-30"],
+    "1.4.1.1": ["NET-09", "IAC-14.4"], "1.4.2.1": ["CRY-05"], "1.4.3": ["MON-04"],
+    "1.5.1.1": ["IAC-03", "IAC-32"], "1.5.1.2": ["IAC-03", "IAC-32"],
+    "1.5.2.1": ["IAC-03"], "1.5.2.2": ["CFG-04.1"], "1.5.2.3": ["IAC-03"],
+    "1.5.3.1": ["IAC-10"], "1.5.3.2": ["IAC-10"],
+    "1.5.4.1": ["MON-04"], "1.5.4.2": ["MON-04", "MON-05"],
+    "1.5.5": ["IAC-10", "NET-09"], "1.5.6": ["IAC-10"],
+    "1.6.1": ["CRY-04", "CRY-05"], "1.6.2": ["CRY-04", "CRY-05"],
+    "1.7.1": ["END-04", "VPM-06"], "1.8.1.1": ["CFG-04.7", "CRY-05"],
+    "1.9.1": ["CFG-03", "CRY-05"], "1.9.2": ["CFG-04.5"],
+    "1.10.1": ["IAC-14", "IAC-15"],
+    "1.12": ["SEA-28"], "1.13": ["OPS-05"], "1.14": ["AST-03"],
+    "2.1.1": ["CFG-03"], "2.1.2": ["CFG-03"], "2.1.3": ["CFG-03", "NET-03"],
+    "4.1.1": ["NET-04.1"], "4.2.1": ["NET-04"], "4.2.2": ["NET-04"],
+    "4.3.1": ["NET-09", "NET-06.1"],
+}
+
+
+# ── Native checks (non-CIS-benchmark) category → framework mappings ────────
+NATIVE_CHECKS: dict[str, tuple[int, list[str], list[str], list[str]]] = {
+    "Plaintext User Password":              (2,  ["5.2"],               ["8.2.1"],             ["IAC-06"]),
+    "Account Without Password":             (2,  ["5.2"],               ["8.2.1"],             ["IAC-06"]),
+    "Plaintext RADIUS Key":                 (2,  ["5.2", "12.6"],       ["8.2.1"],             ["CRY-03", "IAC-06"]),
+    "Plaintext TACACS+ Key":                (2,  ["5.2", "12.6"],       ["8.2.1"],             ["CRY-03", "IAC-06"]),
+    "Default/Weak SNMP Community String":   (53, ["4.7", "12.3"],       ["2.2.4"],             ["IAC-06"]),
+    "No RADIUS or TACACS+ Configured":      (39, ["6.5", "6.7"],        ["8.4.1"],             ["IAC-01"]),
+    "Local Auth Only on Console":           (39, ["6.5"],               ["8.4.1"],             ["IAC-01"]),
+    "No MFA / AAA for Management":          (32, ["6.3", "6.5"],        ["8.4.1"],             ["IAC-01"]),
+    "SSH Not Enabled":                      (40, ["4.2", "12.6"],       ["2.2.7"],             ["CRY-03"]),
+    "Telnet Enabled":                       (40, ["4.2", "12.6"],       ["2.2.4", "2.2.7"],    ["CRY-03"]),
+    "SNMPv2c in Use":                       (53, ["4.2", "12.3"],       ["2.2.4"],             ["NET-06", "CRY-03"]),
+    "SNMP Read-Write Community":            (53, ["12.3"],              ["2.2.4"],             ["IAC-07"]),
+    "SNMP Without ACL Restriction":         (52, ["12.3", "6.7"],       ["1.2.4"],             ["NET-04"]),
+    "DHCP Snooping Not Enabled":            (41, ["12.2", "13.4"],      ["1.2.4"],             ["NET-04"]),
+    "Dynamic ARP Inspection Not Enabled":   (41, ["12.2", "13.4"],      ["1.2.4"],             ["NET-04"]),
+    "BPDU Guard Not on Access Port":        (42, ["12.2", "13.9"],      ["1.2.4"],             ["NET-04"]),
+    "STP Root Guard Not Configured":        (42, ["12.2", "13.9"],      ["1.2.4"],             ["NET-04"]),
+    "IP Source Guard Not Enabled":          (41, ["12.2", "13.4"],      ["1.2.4"],             ["NET-04"]),
+    "No Port Security / 802.1X":            (40, ["13.9", "6.7"],       ["1.2.7"],             ["NET-04"]),
+    "VLAN 1 in Use on Access Port":         (30, ["12.2"],              ["1.2.4"],             ["NET-04"]),
+    "Trunk Native VLAN Is VLAN 1":          (30, ["12.2"],              ["1.2.4"],             ["NET-04"]),
+    "Spanning Tree Not Enabled":            (42, ["12.2", "13.9"],      ["1.2.4"],             ["NET-04"]),
+    "Active Interface Not Shut Down":       (43, ["4.2", "4.8"],        ["1.2.7"],             ["NET-04"]),
+    "No Syslog Servers Configured":         (24, ["8.2", "8.9"],        ["10.5.4"],            ["MON-06"]),
+    "Syslog Not Using TLS":                 (50, ["8.9"],               ["10.5.4"],            ["MON-06", "CRY-03"]),
+    "NTP Not Configured":                   (56, ["8.4"],               ["10.6.1"],            ["OPS-01"]),
+    "Only One NTP Server":                  (1,  ["8.4"],               ["10.6.1"],            ["OPS-01"]),
+    "NTP Authentication Not Configured":    (7,  ["8.4", "12.6"],       ["10.6.1"],            ["OPS-01", "CRY-03"]),
+    "Password Complexity Not Enforced":     (28, ["5.2"],               ["8.3.6"],             ["IAC-06"]),
+    "Weak Password Minimum Length":         (15, ["5.2"],               ["8.3.6"],             ["IAC-06"]),
+    "No Account Lockout Policy":            (27, ["5.2", "6.5"],        ["8.3.4"],             ["IAC-06"]),
+    "Management Session Timeout Not Set":   (23, ["12.3"],              ["8.2.8"],             ["IAC-09"]),
+    "Password Expiry Not Configured":       (13, ["5.2"],               ["8.3.9"],             ["IAC-06"]),
+    "ACL Permits Insecure Protocol":        (17, ["4.8", "12.6"],       ["2.2.4", "4.2.1"],    ["CRY-03"]),
+    "ACL Missing Default Deny":             (25, ["12.2", "13.4"],      ["1.2.4"],             ["NET-04"]),
+    "SSH v1 Enabled":                       (33, ["3.10", "12.6"],      ["4.2.1"],             ["CRY-03"]),
+    "No Login/MOTD Banner":                 (48, ["4.2"],               ["2.2.1"],             ["IAC-09"]),
+    "No System Location":                   (4,  ["4.2"],               [],                    ["OPS-01"]),
+    "No System Contact":                    (4,  ["4.2"],               [],                    ["OPS-01"]),
+    "Interface Missing Description":        (45, ["4.2"],               [],                    ["OPS-01"]),
+    "DNS Not Configured":                   (55, ["4.9"],               [],                    ["OPS-01"]),
+}
+
+
 # ── Colour palette ────────────────────────────────────────────────────────────
 C = {
     "hdr_bg":   "1B3A5C", "hdr_fg":   "FFFFFF",
@@ -308,6 +665,15 @@ class ArubaCXParser:
         self.spanning_tree: dict  = {}
         self.password_policy: dict = {}
         self.issues: list[dict]   = []
+        self._seen: set[tuple]    = set()
+
+        # CIS Benchmark
+        self.catalog: dict[str, dict] = {}
+        self.cis_results: dict[str, dict] = {}
+        self.cis_benchmark_name: str = CIS_BENCHMARK_NAME
+        self.cis_l1_audit_used: str = ""
+        self.cis_l2_audit_used: str = ""
+        self.audits_tar_path: str = ""
 
     # ── Entry point ───────────────────────────────────────────────────────────
     def parse(self):
@@ -333,7 +699,9 @@ class ArubaCXParser:
         self._parse_arp_inspection(blocks)
         self._parse_spanning_tree(blocks)
         self._parse_password_policy(blocks)
+        self._load_catalog()
         self._run_checks()
+        self._run_cis_checks()
 
     # ── Block splitter ────────────────────────────────────────────────────────
     def _split_blocks(self) -> list[dict]:
@@ -405,27 +773,43 @@ class ArubaCXParser:
         return [m.group(0) for _, line in sub for m in [rx.search(line)] if m]
 
     # ── Issue helper ──────────────────────────────────────────────────────────
-    def _issue(self, severity: str, category: str, object_name: str,
-               description: str, recommendation: str,
-               details: str = "", line: int | str = ""):
-        cis_ids   = CIS_CONTROL_MAP.get(category, [])
-        pci_ids   = PCI_DSS_MAP.get(category, [])
-        scf_ids   = SCF_MAP.get(category, [])
-        bench_ids = CIS_BENCHMARK_MAP.get(category, [])
+    def _issue(self, severity, category, name, description, recommendation,
+               details="", line="", cis_id=None, vuln_id=None, validated=True):
+        key = (category, name)
+        if key in self._seen:
+            return
+        self._seen.add(key)
+        cat = self.catalog.get(cis_id, {}) if cis_id else {}
+        if cis_id:
+            cis_ids = _refs_from_reference(cat.get("reference", ""), "CSCv8") or CIS_V8_BY_CIS_ID.get(cis_id, [])
+            pci_ids = _refs_from_reference(cat.get("reference", ""), "PCI-DSSv4.0") or PCI_BY_CIS_ID.get(cis_id, [])
+            scf_ids = SCF_BY_CIS_ID.get(cis_id, [])
+            if vuln_id is None:
+                vuln_id = VULN_BY_CIS_ID.get(cis_id)
+        else:
+            nat = NATIVE_CHECKS.get(category)
+            if nat:
+                cis_ids, pci_ids, scf_ids = nat[1], nat[2], nat[3]
+                if vuln_id is None:
+                    vuln_id = nat[0]
+            else:
+                cis_ids = CIS_CONTROL_MAP.get(category, [])
+                pci_ids = PCI_DSS_MAP.get(category, [])
+                scf_ids = SCF_MAP.get(category, [])
+        vuln_id = vuln_id or None
+        canon = _vuln_controls().get(vuln_id) if vuln_id else None
+        if canon:
+            cis_ids, pci_ids, scf_ids = canon["cis_v8"], canon["pci_dss"], canon["scf"]
         self.issues.append({
-            "severity":        severity,
-            "category":        category,
-            "object":          object_name,
-            "line":            str(line) if line else "",
-            "description":     description,
-            "recommendation":  recommendation,
-            "details":         details,
-            "cis_controls":    _cis_label(cis_ids),
-            "cis_ids":         cis_ids,
-            "cis_benchmark":   _cis_benchmark_label(bench_ids),
-            "pci_dss":         _pci_label(pci_ids),
-            "pci_ids":         pci_ids,
-            "scf":             _scf_label(scf_ids),
+            "severity": severity, "category": category,
+            "object": name, "item_id": cis_id or "",
+            "line": str(line) if line else "",
+            "description": description, "recommendation": recommendation, "details": details,
+            "cis_controls": _cis_label(cis_ids), "cis_ids": list(cis_ids),
+            "cis_benchmark": cis_id or "",
+            "pci_dss": _pci_label(pci_ids), "pci_ids": list(pci_ids),
+            "scf": _scf_label(scf_ids), "scf_ids": list(scf_ids),
+            "vuln_id": vuln_id, "validated": "Y" if validated else "N",
         })
 
     # ── System / global settings ──────────────────────────────────────────────
@@ -842,13 +1226,17 @@ class ArubaCXParser:
             if not m:
                 continue
             name  = m.group(1)
-            group = self._sub_val(blk["sub"], r"^group\s+(\S+)")
+            hdr = blk["header"]
+            # group may be on the same header line or a sub-command
+            gm = re.search(r"\bgroup\s+(\S+)", hdr, re.I)
+            group = gm.group(1) if gm else self._sub_val(blk["sub"], r"^group\s+(\S+)")
             # password plaintext / ciphertext / sha256 / ...
-            pm    = None
-            for _, ln in blk["sub"]:
-                pm = re.match(r"^password\s+(plaintext|ciphertext|sha256|sha1|md5)\s*(\S*)", ln, re.I)
-                if pm:
-                    break
+            pm = re.search(r"\bpassword\s+(plaintext|ciphertext|sha256|sha1|md5)\s*(\S*)", hdr, re.I)
+            if not pm:
+                for _, ln in blk["sub"]:
+                    pm = re.match(r"^password\s+(plaintext|ciphertext|sha256|sha1|md5)\s*(\S*)", ln, re.I)
+                    if pm:
+                        break
             pwd_type = pm.group(1).lower() if pm else "none"
             self.users.append({
                 "name":      name,
@@ -1447,6 +1835,543 @@ class ArubaCXParser:
                             line=entry["line"])
                         break  # one finding per entry is enough
 
+    # ══════════════════════════════════════════════════════════════════════════
+    # CIS Benchmark catalog loader
+    # ══════════════════════════════════════════════════════════════════════════
+    def _load_catalog(self):
+        tar_path = _find_audits_tar()
+        if not tar_path:
+            print("[!] audits.tar.gz not found — using built-in CIS titles only "
+                  "(no rationale/remediation text from the benchmark).")
+            return
+        self.audits_tar_path = tar_path
+        with tarfile.open(tar_path, "r:*") as tf:
+            for level, member in CIS_AUDIT_MEMBERS.items():
+                try:
+                    f = tf.extractfile(member)
+                except KeyError:
+                    f = None
+                if f is None:
+                    print(f"[!] {member} not found inside {tar_path} — {level} items use built-in titles.")
+                    continue
+                items = _parse_aruba_audit(f.read().decode("utf-8", errors="replace"), level)
+                for cid, it in items.items():
+                    self.catalog.setdefault(cid, it)
+                if level == "L1":
+                    self.cis_l1_audit_used = os.path.basename(member)
+                else:
+                    self.cis_l2_audit_used = os.path.basename(member)
+
+    # ══════════════════════════════════════════════════════════════════════════
+    # CIS Benchmark checks
+    # ══════════════════════════════════════════════════════════════════════════
+    def _run_cis_checks(self):
+        for cid in sorted(CIS_CATALOG, key=_id_key):
+            fn = getattr(self, "_cis_" + cid.replace(".", "_"), None)
+            if fn is None:
+                continue
+            try:
+                res = fn()
+            except Exception as exc:
+                res = {"status": "MANUAL", "evidence": f"Check could not be evaluated: {exc}"}
+            self._emit_cis(cid, res)
+
+    def _cis_title(self, cid: str) -> tuple[str, str]:
+        lvl, title = CIS_CATALOG.get(cid, ("", cid))
+        cat = self.catalog.get(cid)
+        if cat:
+            lvl = cat["level"] or lvl
+        return lvl, title
+
+    def _emit_cis(self, cid: str, res: dict):
+        lvl, title = self._cis_title(cid)
+        cat = self.catalog.get(cid, {})
+        info = cat.get("info") or f"CIS {cid}: {title}."
+        solution = cat.get("solution") or "See the CIS HPE Aruba CX Benchmark for remediation steps."
+        status = res["status"]
+        sev = res.get("severity") or SEVERITY_BY_CIS_ID.get(cid, "MEDIUM")
+        items = [tuple(it) + (None,) * (4 - len(it)) for it in (res.get("items") or [])]
+        res_vuln = res.get("vuln", VULN_BY_CIS_ID.get(cid, NO_VULN))
+        umbrella = f"[{lvl}] {cid} {title}"
+        vulns_used: list[int] = []
+        if status == "FAIL":
+            if items:
+                for obj, ev, ln, v in items:
+                    v = res_vuln if v is None else v
+                    vulns_used.append(v)
+                    self._issue(sev, title, obj, info, solution, details=ev, line=ln, cis_id=cid, vuln_id=v)
+            else:
+                vulns_used.append(res_vuln)
+                self._issue(sev, title, umbrella, info, solution,
+                            details=res.get("evidence", ""), line=res.get("line", ""),
+                            cis_id=cid, vuln_id=res_vuln)
+        elif status == "MANUAL":
+            vulns_used.append(res_vuln)
+            self._issue(res.get("severity") or "INFO", f"{title} — Manual Review Required", umbrella,
+                        info, solution, details=res.get("evidence", ""), line=res.get("line", ""),
+                        validated=False, cis_id=cid, vuln_id=res_vuln)
+        elif status == "VERIFY":
+            self._issue("INFO", f"{title} — Verify Environment-Specific Value", umbrella,
+                        f"{title}: configured — confirm the value is what your organization requires. " + info,
+                        "No action needed if the value shown is correct.",
+                        details=res.get("evidence", ""), line=res.get("line", ""), validated=False,
+                        cis_id=cid, vuln_id=NO_VULN)
+        self.cis_results[cid] = {
+            "level": lvl, "title": title, "status": status, "severity": sev if status == "FAIL" else "",
+            "evidence": res.get("evidence", "") or ("; ".join(f"{o}: {e}" for o, e, _l, _v in items[:15])
+                                                   + (f" … (+{len(items) - 15} more)" if len(items) > 15 else "")),
+            "count": len(items),
+            "vulns": [v for v in dict.fromkeys(vulns_used) if v],
+        }
+
+    # ── Helper: search raw config lines ──────────────────────────────────────
+    def _has(self, pattern: str):
+        rx = re.compile(pattern, re.IGNORECASE)
+        for idx, line in enumerate(self.lines, 1):
+            m = rx.search(line.rstrip("\n"))
+            if m:
+                return True, idx, m
+        return False, 0, None
+
+    def _all_matches(self, pattern: str):
+        rx = re.compile(pattern, re.IGNORECASE)
+        out = []
+        for idx, line in enumerate(self.lines, 1):
+            m = rx.search(line.rstrip("\n"))
+            if m:
+                out.append((idx, m))
+        return out
+
+    # ══════════════════════════════════════════════════════════════════════════
+    # Individual CIS Benchmark checks (1.1.x – 4.x.x)
+    # ══════════════════════════════════════════════════════════════════════════
+
+    # 1.1.1 — Create security user group
+    def _cis_1_1_1(self):
+        groups = set()
+        for u in self.users:
+            g = u.get("group", "").lower()
+            if g and g != "administrators":
+                groups.add(g)
+        if groups:
+            return {"status": "PASS", "evidence": f"User groups: {', '.join(sorted(groups))}"}
+        ok, ln, _ = self._has(r'^user-group\s+')
+        if ok:
+            return {"status": "PASS"}
+        return {"status": "FAIL", "evidence": "No custom user groups found — only the default administrators group."}
+
+    # 1.1.2 — Securing Password Entry (hashed passwords)
+    def _cis_1_1_2(self):
+        bad = [(u["name"], u["line"]) for u in self.users if u["pwd_type"] == "plaintext"]
+        if bad:
+            return {"status": "FAIL",
+                    "items": [(f"user {n}", "plaintext password", ln) for n, ln in bad]}
+        return {"status": "PASS"}
+
+    # 1.1.3 — Hardening Password Rules
+    def _cis_1_1_3(self):
+        pp = self.password_policy
+        issues = []
+        if not pp.get("min_length") or pp["min_length"] < 8:
+            issues.append("min-length < 8")
+        cmplx = any(pp.get(k, 0) > 0 for k in
+                     ("complexity_upper", "complexity_lower",
+                      "complexity_numeric", "complexity_special"))
+        if not cmplx:
+            issues.append("no complexity requirements")
+        if issues:
+            return {"status": "FAIL", "evidence": "; ".join(issues)}
+        return {"status": "PASS"}
+
+    # 1.1.4 — Set an Export Password
+    def _cis_1_1_4(self):
+        ok, ln, _ = self._has(r'(?:config-export|export)\s+password')
+        if ok:
+            return {"status": "PASS", "evidence": f"Line {ln}"}
+        return {"status": "MANUAL",
+                "evidence": "Could not confirm an export password from config text. Verify manually."}
+
+    # 1.1.6 — Default admin account password
+    def _cis_1_1_6(self):
+        return {"status": "MANUAL",
+                "evidence": "Verify the default 'admin' account password has been changed from the factory default."}
+
+    # 1.1.7 — RBAC - Customer defined local user groups
+    def _cis_1_1_7(self):
+        groups = set()
+        for u in self.users:
+            g = u.get("group", "").lower()
+            if g and g not in ("administrators", ""):
+                groups.add(g)
+        matches = self._all_matches(r'^user-group\s+(\S+)')
+        for _, m in matches:
+            g = m.group(1).lower()
+            if g != "administrators":
+                groups.add(g)
+        if groups:
+            return {"status": "PASS", "evidence": f"Custom groups: {', '.join(sorted(groups))}"}
+        return {"status": "FAIL",
+                "evidence": "No customer-defined user groups configured for RBAC."}
+
+    # 1.1.8 — Session Management
+    def _cis_1_1_8(self):
+        timeout = self.password_policy.get("session_timeout", 0)
+        if timeout and timeout <= 900:
+            return {"status": "PASS", "evidence": f"session-timeout {timeout}s"}
+        if timeout:
+            return {"status": "FAIL", "evidence": f"session-timeout {timeout}s (> 900)"}
+        return {"status": "FAIL", "evidence": "No session timeout configured."}
+
+    # 1.1.9 — Verifying Telnet Server is Disabled
+    def _cis_1_1_9(self):
+        if self.system.get("telnet_enabled"):
+            return {"status": "FAIL", "evidence": "Telnet server is enabled."}
+        return {"status": "PASS"}
+
+    # 1.2.1 — SSH Public Key Authentication [L2]
+    def _cis_1_2_1(self):
+        ok, ln, _ = self._has(r'ssh\s+public-key')
+        if ok:
+            return {"status": "PASS", "evidence": f"Line {ln}"}
+        ok2, ln2, _ = self._has(r'authorized.?key')
+        if ok2:
+            return {"status": "PASS", "evidence": f"Line {ln2}"}
+        return {"status": "FAIL",
+                "evidence": "No SSH public-key authentication configured."}
+
+    # 1.2.2 — SSH Allow List
+    def _cis_1_2_2(self):
+        ok, ln, _ = self._has(r'ssh\s+server\s+.*access-list')
+        if ok:
+            return {"status": "PASS", "evidence": f"SSH ACL at line {ln}"}
+        ok2, ln2, _ = self._has(r'ip\s+ssh\s+.*access')
+        if ok2:
+            return {"status": "PASS", "evidence": f"SSH ACL at line {ln2}"}
+        return {"status": "FAIL",
+                "evidence": "No SSH allow list / access-list configured."}
+
+    # 1.2.4 — Recommended Ciphers, MACs, and Algorithms
+    def _cis_1_2_4(self):
+        ok, ln, _ = self._has(r'ssh\s+server\s+(?:ciphers?|macs?|kex)')
+        if ok:
+            return {"status": "VERIFY", "evidence": f"SSH cipher/MAC/kex configured at line {ln}. Verify they meet CIS recommendations."}
+        return {"status": "FAIL",
+                "evidence": "No explicit SSH cipher/MAC/kex configuration — using defaults."}
+
+    # 1.2.6 — SSH Server Key
+    def _cis_1_2_6(self):
+        ok, ln, m = self._has(r'ssh\s+server\s+.*key.*?(\d{4})')
+        if ok:
+            bits = int(m.group(1))
+            if bits >= 2048:
+                return {"status": "PASS", "evidence": f"SSH key {bits} bits at line {ln}"}
+            return {"status": "FAIL", "evidence": f"SSH key {bits} bits (< 2048) at line {ln}"}
+        return {"status": "MANUAL",
+                "evidence": "Could not determine SSH server key size from config. Verify 'show ssh server' output."}
+
+    # 1.3.1 — NTP Authentication
+    def _cis_1_3_1(self):
+        if self.password_policy.get("ntp_auth_enabled"):
+            return {"status": "PASS", "evidence": "NTP authentication enabled."}
+        return {"status": "FAIL", "evidence": "NTP authentication is not enabled."}
+
+    # 1.3.2 — Configuring Time Services
+    def _cis_1_3_2(self):
+        if self.ntp_servers:
+            return {"status": "PASS", "evidence": f"NTP servers: {', '.join(self.ntp_servers)}"}
+        return {"status": "FAIL", "evidence": "No NTP servers configured."}
+
+    # 1.4.1.1 — Non Default Community Names, Access Rights & ACL
+    def _cis_1_4_1_1(self):
+        DEFAULTS = {"public", "private", "cisco", "community", "snmp", "admin"}
+        communities = self.snmp.get("communities", [])
+        if not communities:
+            return {"status": "PASS", "evidence": "No SNMP communities configured."}
+        bad = []
+        for c in communities:
+            if c["name"].lower() in DEFAULTS:
+                bad.append((f"community '{c['name']}'", "default community string", c["line"]))
+            if not c.get("acl"):
+                bad.append((f"community '{c['name']}'", "no ACL restriction", c["line"]))
+        if bad:
+            return {"status": "FAIL", "items": bad}
+        return {"status": "PASS"}
+
+    # 1.4.2.1 — SNMP V3 [L2]
+    def _cis_1_4_2_1(self):
+        if self.snmp.get("v3_users"):
+            return {"status": "PASS", "evidence": f"{len(self.snmp['v3_users'])} SNMPv3 user(s) configured."}
+        communities = self.snmp.get("communities", [])
+        if communities:
+            return {"status": "FAIL",
+                    "evidence": "SNMPv2c communities configured but no SNMPv3 users."}
+        return {"status": "PASS", "evidence": "SNMP not in use."}
+
+    # 1.4.3 — SNMP Traps [L2]
+    def _cis_1_4_3(self):
+        if self.snmp.get("trap_hosts"):
+            return {"status": "PASS", "evidence": f"{len(self.snmp['trap_hosts'])} trap host(s) configured."}
+        communities = self.snmp.get("communities", [])
+        if communities or self.snmp.get("v3_users"):
+            return {"status": "FAIL", "evidence": "SNMP is in use but no trap hosts configured."}
+        return {"status": "PASS", "evidence": "SNMP not in use."}
+
+    # 1.5.1.1 — Radius Server Configuration [L2]
+    def _cis_1_5_1_1(self):
+        if self.radius_servers:
+            return {"status": "PASS", "evidence": f"{len(self.radius_servers)} RADIUS server(s)."}
+        return {"status": "FAIL", "evidence": "No RADIUS servers configured."}
+
+    # 1.5.1.2 — TACACS Server Configuration [L2]
+    def _cis_1_5_1_2(self):
+        if self.tacacs_servers:
+            return {"status": "PASS", "evidence": f"{len(self.tacacs_servers)} TACACS+ server(s)."}
+        return {"status": "FAIL", "evidence": "No TACACS+ servers configured."}
+
+    # 1.5.2.1 — Default & Fallback Local Authentication [L2]
+    def _cis_1_5_2_1(self):
+        login_methods = self.aaa.get("login_default", [])
+        has_remote = any(m.lower() in ("radius", "tacacs", "tacacs+") for m in login_methods)
+        has_local = any(m.lower() == "local" for m in login_methods)
+        if has_remote and has_local:
+            return {"status": "PASS", "evidence": f"login default: {' → '.join(login_methods)}"}
+        if has_remote:
+            return {"status": "VERIFY",
+                    "evidence": f"Remote auth configured ({' → '.join(login_methods)}) but no local fallback."}
+        return {"status": "FAIL", "evidence": f"login default: {' → '.join(login_methods) or '(not configured)'}"}
+
+    # 1.5.2.2 — Limit Login Attempts [L2]
+    def _cis_1_5_2_2(self):
+        attempts = self.password_policy.get("login_attempts", 0)
+        if attempts and attempts <= 5:
+            return {"status": "PASS", "evidence": f"login-attempts {attempts}"}
+        if attempts:
+            return {"status": "FAIL", "evidence": f"login-attempts {attempts} (> 5)"}
+        return {"status": "FAIL", "evidence": "No login attempt limit configured."}
+
+    # 1.5.2.3 — Remote Authentication - RADIUS/RadSec/TACACS+ [L2]
+    def _cis_1_5_2_3(self):
+        has_remote = bool(self.radius_servers or self.tacacs_servers)
+        login_methods = self.aaa.get("login_default", [])
+        uses_remote = any(m.lower() in ("radius", "tacacs", "tacacs+") for m in login_methods)
+        if has_remote and uses_remote:
+            return {"status": "PASS", "evidence": "Remote authentication servers configured and in use."}
+        if has_remote:
+            return {"status": "FAIL",
+                    "evidence": "Remote auth servers exist but AAA login doesn't use them."}
+        return {"status": "FAIL", "evidence": "No remote authentication configured."}
+
+    # 1.5.3.1 — Local Authorization
+    def _cis_1_5_3_1(self):
+        ok, ln, _ = self._has(r'^aaa\s+authorization\s+commands\s+.*local')
+        if ok:
+            return {"status": "PASS", "evidence": f"Line {ln}"}
+        ok2, ln2, _ = self._has(r'^aaa\s+authorization')
+        if ok2:
+            return {"status": "VERIFY", "evidence": f"Authorization configured at line {ln2} — verify local is included."}
+        return {"status": "FAIL", "evidence": "No AAA authorization configured."}
+
+    # 1.5.3.2 — Remote Authorization [L2]
+    def _cis_1_5_3_2(self):
+        ok, ln, _ = self._has(r'^aaa\s+authorization\s+commands\s+.*(?:radius|tacacs)')
+        if ok:
+            return {"status": "PASS", "evidence": f"Line {ln}"}
+        return {"status": "FAIL", "evidence": "No remote AAA authorization configured."}
+
+    # 1.5.4.1 — Local Accounting
+    def _cis_1_5_4_1(self):
+        if self.aaa.get("accounting"):
+            return {"status": "PASS", "evidence": "AAA accounting configured."}
+        return {"status": "FAIL", "evidence": "No AAA accounting configured."}
+
+    # 1.5.4.2 — Remote Accounting [L2]
+    def _cis_1_5_4_2(self):
+        ok, ln, _ = self._has(r'^aaa\s+accounting\s+.*(?:radius|tacacs)')
+        if ok:
+            return {"status": "PASS", "evidence": f"Line {ln}"}
+        if self.aaa.get("accounting"):
+            return {"status": "VERIFY",
+                    "evidence": "AAA accounting configured — verify it sends to remote server."}
+        return {"status": "FAIL", "evidence": "No remote AAA accounting configured."}
+
+    # 1.5.5 — Per User Management Interface Enablement [L2]
+    def _cis_1_5_5(self):
+        return {"status": "MANUAL",
+                "evidence": "Verify per-user management interface restrictions are configured via RBAC user groups."}
+
+    # 1.5.6 — Login Privilege Elevation for Administrators [L2]
+    def _cis_1_5_6(self):
+        return {"status": "MANUAL",
+                "evidence": "Verify privilege elevation is restricted to authorized administrators only."}
+
+    # 1.6.1 — TLS Check Key Usage [L2]
+    def _cis_1_6_1(self):
+        return {"status": "MANUAL",
+                "evidence": "Verify TLS certificates in use have proper key-usage extensions."}
+
+    # 1.6.2 — TLS Minimum Version [L2]
+    def _cis_1_6_2(self):
+        ok, ln, m = self._has(r'tls\s+(?:minimum-version|min-version)\s+(\S+)')
+        if ok:
+            ver = m.group(1)
+            if ver in ("1.2", "1.3", "tls1.2", "tls1.3"):
+                return {"status": "PASS", "evidence": f"TLS minimum version {ver} at line {ln}"}
+            return {"status": "FAIL", "evidence": f"TLS minimum version {ver} (< 1.2) at line {ln}"}
+        return {"status": "MANUAL",
+                "evidence": "Could not determine TLS minimum version from config. Verify via 'show tls' output."}
+
+    # 1.7.1 — Firmware Validation
+    def _cis_1_7_1(self):
+        return {"status": "MANUAL",
+                "evidence": "Verify firmware integrity is validated (checksum/signature) during upgrades. "
+                            "Check 'show firmware' and compare with HPE advisory."}
+
+    # 1.8.1.1 — SFTP and SCP
+    def _cis_1_8_1_1(self):
+        ok, ln, _ = self._has(r'(?:sftp|scp)\s+server')
+        if ok:
+            return {"status": "PASS", "evidence": f"SFTP/SCP server configured at line {ln}"}
+        ok2, ln2, _ = self._has(r'(?:tftp|ftp)\s+server')
+        if ok2:
+            return {"status": "FAIL",
+                    "evidence": f"TFTP/FTP server enabled at line {ln2} — use SFTP/SCP instead."}
+        return {"status": "VERIFY",
+                "evidence": "No explicit SFTP/SCP server configuration found. Verify file transfer method."}
+
+    # 1.9.1 — https-server default enablement
+    def _cis_1_9_1(self):
+        ok, ln, _ = self._has(r'https-server\s+(?:vrf|listen)')
+        if ok:
+            return {"status": "PASS", "evidence": f"HTTPS server configured at line {ln}"}
+        ok2, ln2, _ = self._has(r'no\s+https-server')
+        if ok2:
+            return {"status": "FAIL", "evidence": f"HTTPS server explicitly disabled at line {ln2}"}
+        ok3, ln3, _ = self._has(r'https-server')
+        if ok3:
+            return {"status": "PASS", "evidence": f"Line {ln3}"}
+        return {"status": "VERIFY",
+                "evidence": "HTTPS server not explicitly configured. AOS-CX enables it by default."}
+
+    # 1.9.2 — https-server idle session management
+    def _cis_1_9_2(self):
+        ok, ln, m = self._has(r'https-server\s+session-idle-timeout\s+(\d+)')
+        if ok:
+            val = int(m.group(1))
+            if val <= 900:
+                return {"status": "PASS", "evidence": f"HTTPS idle timeout {val}s at line {ln}"}
+            return {"status": "FAIL", "evidence": f"HTTPS idle timeout {val}s (> 900) at line {ln}"}
+        timeout = self.password_policy.get("session_timeout", 0)
+        if timeout and timeout <= 900:
+            return {"status": "PASS", "evidence": f"Global session-timeout {timeout}s applies to HTTPS."}
+        return {"status": "FAIL",
+                "evidence": "No HTTPS session idle timeout or global session-timeout configured."}
+
+    # 1.10.1 — ServiceOS Password
+    def _cis_1_10_1(self):
+        return {"status": "MANUAL",
+                "evidence": "Verify the ServiceOS password has been changed from the factory default. "
+                            "This cannot be verified from the running-config."}
+
+    # 1.12 — Login Banner
+    def _cis_1_12(self):
+        if self.system.get("banner"):
+            return {"status": "PASS", "evidence": "Login/MOTD banner configured."}
+        return {"status": "FAIL", "evidence": "No login banner configured."}
+
+    # 1.13 — Schedule Configuration Backup Job
+    def _cis_1_13(self):
+        ok, ln, _ = self._has(r'(?:job|schedule)\s+.*backup')
+        if ok:
+            return {"status": "PASS", "evidence": f"Backup job at line {ln}"}
+        ok2, ln2, _ = self._has(r'config-backup')
+        if ok2:
+            return {"status": "PASS", "evidence": f"Config backup at line {ln2}"}
+        return {"status": "FAIL",
+                "evidence": "No scheduled configuration backup job found."}
+
+    # 1.14 — Create Hostname
+    def _cis_1_14(self):
+        hostname = self.system.get("hostname", "")
+        if hostname and hostname.lower() not in ("switch", "arubacx", ""):
+            return {"status": "PASS", "evidence": f"hostname '{hostname}'"}
+        return {"status": "FAIL",
+                "evidence": f"Hostname is '{hostname or '(not set)'}' — set a unique device hostname."}
+
+    # 2.1.1 — Disable USB and Bluetooth on Device [L2]
+    def _cis_2_1_1(self):
+        ok, ln, _ = self._has(r'no\s+usb')
+        ok2, ln2, _ = self._has(r'usb\s+disable')
+        if ok or ok2:
+            return {"status": "PASS", "evidence": f"USB disabled (line {ln or ln2})"}
+        return {"status": "FAIL",
+                "evidence": "USB has not been explicitly disabled."}
+
+    # 2.1.2 — Front Panel Security
+    def _cis_2_1_2(self):
+        ok, ln, _ = self._has(r'front-panel-security')
+        if ok:
+            return {"status": "PASS", "evidence": f"Front panel security at line {ln}"}
+        return {"status": "MANUAL",
+                "evidence": "Verify front-panel security (physical reset/clear) is restricted."}
+
+    # 2.1.3 — Disable Unused Physical Interfaces
+    def _cis_2_1_3(self):
+        unused = []
+        for iface in self.interfaces:
+            if iface["type"] != "physical":
+                continue
+            if iface["admin_up"] and not iface["vlan_mode"] and not iface["ip_addresses"]:
+                unused.append((f"interface {iface['name']}", "admin up, no VLAN/IP", iface["line"]))
+        if unused:
+            return {"status": "FAIL", "items": unused}
+        return {"status": "PASS"}
+
+    # 4.1.1 — Control Plane Policing [L2]
+    def _cis_4_1_1(self):
+        ok, ln, _ = self._has(r'(?:control-plane|copp)\s+')
+        if ok:
+            return {"status": "PASS", "evidence": f"CoPP configured at line {ln}"}
+        return {"status": "FAIL",
+                "evidence": "No Control Plane Policing (CoPP) configuration found."}
+
+    # 4.2.1 — Spanning Tree BPDU Protect
+    def _cis_4_2_1(self):
+        access_no_bpdu = []
+        for iface in self.interfaces:
+            if iface["type"] != "physical":
+                continue
+            if iface["vlan_mode"] == "access" and iface["admin_up"] and not iface["bpduguard"]:
+                access_no_bpdu.append(
+                    (f"interface {iface['name']}", "access port without BPDU guard", iface["line"]))
+        if access_no_bpdu:
+            return {"status": "FAIL", "items": access_no_bpdu}
+        return {"status": "PASS"}
+
+    # 4.2.2 — Spanning Tree Root Protect
+    def _cis_4_2_2(self):
+        trunk_no_root = []
+        for iface in self.interfaces:
+            if iface["type"] != "physical":
+                continue
+            if iface["vlan_mode"] == "trunk" and iface["admin_up"] and not iface["root_guard"]:
+                trunk_no_root.append(
+                    (f"interface {iface['name']}", "trunk without root guard", iface["line"]))
+        if trunk_no_root:
+            return {"status": "FAIL", "items": trunk_no_root}
+        return {"status": "PASS"}
+
+    # 4.3.1 — Control Plane ACL Management [L2]
+    def _cis_4_3_1(self):
+        ok, ln, _ = self._has(r'control-plane.*access')
+        if ok:
+            return {"status": "PASS", "evidence": f"Control plane ACL at line {ln}"}
+        ok2, ln2, _ = self._has(r'(?:copp|control-plane)')
+        if ok2:
+            return {"status": "VERIFY",
+                    "evidence": f"CoPP found at line {ln2} — verify control-plane ACL is configured."}
+        return {"status": "FAIL",
+                "evidence": "No control-plane ACL management configured."}
+
 
 # ── Excel report writer ───────────────────────────────────────────────────────
 class ExcelReporter:
@@ -1608,6 +2533,27 @@ class ExcelReporter:
             if rb:
                 c2.fill = _fill(rb)
             row += 1
+
+        # CIS Benchmark Results
+        if p.cis_results:
+            row += 1
+            section("CIS BENCHMARK RESULTS")
+            kv("Benchmark", p.cis_benchmark_name)
+            if p.cis_l1_audit_used:
+                kv("L1 Audit File", p.cis_l1_audit_used)
+            if p.cis_l2_audit_used:
+                kv("L2 Audit File", p.cis_l2_audit_used)
+            cis_pass = sum(1 for r in p.cis_results.values() if r["status"] == "PASS")
+            cis_fail = sum(1 for r in p.cis_results.values() if r["status"] == "FAIL")
+            cis_manual = sum(1 for r in p.cis_results.values() if r["status"] in ("MANUAL", "VERIFY"))
+            cis_total = len(p.cis_results)
+            kv("Total Checks",  cis_total)
+            kv("Pass",          cis_pass,   good=True)
+            kv("Fail",          cis_fail,   good=(cis_fail == 0))
+            kv("Manual/Verify", cis_manual)
+            if cis_total:
+                score = int(cis_pass / cis_total * 100)
+                kv("Score", f"{score}%", good=(score >= 70))
 
         self._set_widths(ws, [38, 18, 18, 18, 18, 18])
 
@@ -1898,12 +2844,14 @@ class ExcelReporter:
             details = iss.get("details", "")
             output = f"{iss['description']}\n{details}" if details else iss["description"]
 
-            vals = [idx, "Y", sev, "", "",
+            vuln_id = iss.get("vuln_id")
+            vuln_name = _find_vulns_file().get(vuln_id, "") if vuln_id else ""
+            vals = [idx, iss.get("validated", "Y"), sev, "", "",
                     iss["category"], obj, line,
                     iss.get("cis_controls", ""), iss.get("cis_benchmark", ""),
                     iss.get("pci_dss", ""), iss.get("scf", ""),
                     iss["description"], iss["recommendation"], details,
-                    hostname, target, "", output, source]
+                    hostname, target, vuln_name, output, source]
             for col, val in enumerate(vals, 1):
                 c = ws.cell(row=row, column=col, value=val)
                 c.border = THIN
@@ -2209,6 +3157,79 @@ class ExcelReporter:
 
         self._set_widths(ws, [12, 34, 30, 12, 60, 60])
 
+    # ── CIS Benchmark ────────────────────────────────────────────────────────
+    def _sheet_cis_benchmark(self):
+        if not self.p.cis_results:
+            return
+        ws = self.wb.create_sheet("CIS Benchmark")
+        ws.sheet_view.showGridLines = False
+        CIS_HDR = "1F618D"
+
+        ws.merge_cells("A1:H1")
+        t = ws["A1"]
+        t.value = f"{self.p.cis_benchmark_name} — Assessment Results"
+        t.font  = Font(name="Calibri", bold=True, size=14, color="FFFFFF")
+        t.fill  = _fill(CIS_HDR)
+        t.alignment = _align("center", wrap=False)
+        ws.row_dimensions[1].height = 36
+
+        ws.merge_cells("A2:H2")
+        s = ws["A2"]
+        audit_info = []
+        if self.p.cis_l1_audit_used:
+            audit_info.append(f"L1: {self.p.cis_l1_audit_used}")
+        if self.p.cis_l2_audit_used:
+            audit_info.append(f"L2: {self.p.cis_l2_audit_used}")
+        s.value = f"Audit files: {', '.join(audit_info)}" if audit_info else "Built-in catalog (no .audit files loaded)"
+        s.font  = _font(italic=True, color=C["info"], size=9)
+        s.fill  = _fill("F2F2F2")
+        s.alignment = _align("center", wrap=False)
+        ws.row_dimensions[2].height = 16
+
+        headers = ["CIS ID", "Level", "Title", "Status", "Severity", "Evidence / Findings", "Count", "Vuln IDs"]
+        row = 4
+        self._hdr(ws, headers, row=row)
+        ws.freeze_panes = f"A{row + 1}"
+        ws.auto_filter.ref = f"A{row}:{get_column_letter(len(headers))}{row}"
+        row += 1
+
+        STATUS_COLORS = {
+            "PASS":   ("228B22", "E2EFDA"),
+            "FAIL":   (C["critical"], C["critical_l"]),
+            "MANUAL": (C["info"], C["info_l"]),
+            "VERIFY": ("B8860B", "FFF8DC"),
+        }
+
+        for cid in sorted(self.p.cis_results, key=_id_key):
+            res = self.p.cis_results[cid]
+            rb = C["alt_row"] if row % 2 == 0 else None
+            status = res["status"]
+            sfg, sbg = STATUS_COLORS.get(status, ("000000", "FFFFFF"))
+            sev = res.get("severity", "")
+            vuln_str = ", ".join(str(v) for v in res.get("vulns", []) if v)
+            vals = [cid, res["level"], res["title"], status, sev,
+                    res.get("evidence", ""), res.get("count", 0) or "", vuln_str]
+            for col, val in enumerate(vals, 1):
+                c = ws.cell(row=row, column=col, value=val)
+                c.border = THIN
+                if col == 4:
+                    c.fill = _fill(sbg); c.font = _font(bold=True, color=sfg)
+                    c.alignment = _align("center")
+                elif col == 5 and sev:
+                    sevfg, sevbg = self.SEV_COLORS.get(sev, ("000000", "FFFFFF"))
+                    c.fill = _fill(sevbg); c.font = _font(bold=True, color=sevfg)
+                    c.alignment = _align("center")
+                elif col in (1, 2, 7):
+                    c.font = _font(); c.alignment = _align("center")
+                    if rb: c.fill = _fill(rb)
+                else:
+                    c.font = _font(); c.alignment = _align()
+                    if rb: c.fill = _fill(rb)
+            ws.row_dimensions[row].height = 30
+            row += 1
+
+        self._set_widths(ws, [10, 6, 50, 10, 10, 60, 8, 14])
+
     # ── Save ──────────────────────────────────────────────────────────────────
     def save(self):
         self._sheet_summary()
@@ -2217,6 +3238,7 @@ class ExcelReporter:
         self._sheet_acls()
         self._sheet_aaa()
         self._sheet_issues()
+        self._sheet_cis_benchmark()
         self._sheet_cis_mapping()
         self._sheet_pci_mapping()
         self._sheet_scf_mapping()
@@ -2266,6 +3288,17 @@ Capture the config from the switch:
     for sev in ("CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"):
         if sev_counts[sev]:
             print(f"      {sev:<10}: {sev_counts[sev]}")
+
+    if parser.cis_results:
+        cis_pass = sum(1 for r in parser.cis_results.values() if r["status"] == "PASS")
+        cis_fail = sum(1 for r in parser.cis_results.values() if r["status"] == "FAIL")
+        cis_manual = sum(1 for r in parser.cis_results.values() if r["status"] in ("MANUAL", "VERIFY"))
+        cis_total = len(parser.cis_results)
+        print(f"[*] CIS Benchmark: {parser.cis_benchmark_name}")
+        print(f"      Total checks : {cis_total}")
+        print(f"      Pass         : {cis_pass}")
+        print(f"      Fail         : {cis_fail}")
+        print(f"      Manual/Verify: {cis_manual}")
 
     print(f"[*] Writing Excel report...")
     reporter = ExcelReporter(parser, args.output)
