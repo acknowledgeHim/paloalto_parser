@@ -30,6 +30,11 @@ from collections import defaultdict
 from datetime import datetime
 
 try:
+    from pci_dss_data import PCI_REQ as _PCI_REQ
+except ImportError:
+    _PCI_REQ: dict[str, dict[str, str]] = {}
+
+try:
     import openpyxl
     from openpyxl.styles import PatternFill, Font, Alignment, Border, Side
     from openpyxl.utils import get_column_letter
@@ -1793,6 +1798,125 @@ class ExcelReporter:
             row += 1
         return row
 
+
+    # ── PCI DSS Detail ───────────────────────────────────────────────────
+    def _sheet_pci_detail(self):
+        ws = self.wb.create_sheet("PCI DSS Detail")
+        ws.sheet_view.showGridLines = False
+        PCI_COLOR = "5C1A8C"
+        ws.merge_cells("A1:H1")
+        t = ws["A1"]
+        t.value = "PCI DSS v4.0.1 \u2014 Detailed Findings"
+        t.font = Font(name="Calibri", bold=True, size=14, color="FFFFFF")
+        t.fill = _fill(PCI_COLOR)
+        t.alignment = _align("center", wrap=False)
+        ws.row_dimensions[1].height = 36
+        ws.merge_cells("A2:H2")
+        s = ws["A2"]
+        s.value = "Each finding mapped to PCI DSS with applicability rationale and requirement guidance."
+        s.font = _font(italic=True, color=C["info"], size=9)
+        s.fill = _fill("F2F2F2")
+        s.alignment = _align("center", wrap=False)
+        ws.row_dimensions[2].height = 20
+        ws.merge_cells("A3:H3")
+        ws.row_dimensions[3].height = 6
+
+        by_pci: dict[str, list[dict]] = defaultdict(list)
+        for iss in self.p.issues:
+            for pid in iss.get("pci_ids", []):
+                by_pci[pid].append(iss)
+        if not by_pci:
+            ws.merge_cells("A4:H4")
+            nc = ws.cell(row=4, column=1, value="No findings map to PCI DSS requirements.")
+            nc.font = _font(italic=True, color=C["info"])
+            nc.alignment = _align()
+            self._set_widths(ws, [10, 10, 24, 24, 50, 50, 55, 55])
+            return
+
+        def pci_sk(k):
+            return tuple(int(p) for p in re.findall(r'\d+', k))
+
+        row = 4
+        for pid in sorted(by_pci.keys(), key=pci_sk):
+            issues_for = sorted(by_pci[pid],
+                                key=lambda x: self.SEV_ORDER.get(x["severity"], 9))
+            count = len(issues_for)
+            req_data = _PCI_REQ.get(pid, {})
+            req_desc = req_data.get("desc", PCI_DSS_DESC.get(pid, ""))
+            req_why = req_data.get("why", "")
+            req_guidance = req_data.get("guidance", "")
+
+            ws.merge_cells(f"A{row}:H{row}")
+            hc = ws.cell(row=row, column=1,
+                         value=f"PCI DSS {pid}  [{count} finding{'s' if count != 1 else ''}]"
+                               + (f"  \u2014  {req_desc}" if req_desc else ""))
+            hc.font = Font(name="Calibri", bold=True, size=11, color="FFFFFF")
+            hc.fill = _fill(PCI_COLOR)
+            hc.alignment = _align("left", wrap=True)
+            hc.border = THIN
+            ws.row_dimensions[row].height = 28
+            row += 1
+
+            if req_guidance:
+                ws.merge_cells(f"A{row}:H{row}")
+                gc = ws.cell(row=row, column=1,
+                             value=f"Objective / Guidance:  {req_guidance}")
+                gc.font = _font(italic=True, color="333333", size=9)
+                gc.fill = _fill("F3EBF9")
+                gc.alignment = _align(wrap=True)
+                gc.border = THIN
+                ws.row_dimensions[row].height = 48
+                row += 1
+
+            hdrs = ["Severity", "CIS ID", "Category", "Rule / Object",
+                    "Description", "Recommendation",
+                    "Why This Applies to PCI DSS " + pid,
+                    "PCI DSS Objective / Guidance"]
+            for col, h in enumerate(hdrs, 1):
+                c = ws.cell(row=row, column=col, value=h)
+                c.font = _font(bold=True, color="FFFFFF")
+                c.fill = _fill("2E4057")
+                c.alignment = _align("center", wrap=True)
+                c.border = THIN
+            ws.row_dimensions[row].height = 24
+            row += 1
+
+            for iss in issues_for:
+                sev = iss["severity"]
+                fg, bg = self.SEV_COLORS.get(sev, (C["info"], C["info_l"]))
+                rb = C["alt_row"] if row % 2 == 0 else None
+                vals = [
+                    sev,
+                    iss.get("item_id", ""),
+                    iss["category"],
+                    iss["rule_name"],
+                    iss["description"],
+                    iss["recommendation"],
+                    req_why,
+                    req_guidance,
+                ]
+                for col, val in enumerate(vals, 1):
+                    c = ws.cell(row=row, column=col, value=val)
+                    c.border = THIN
+                    if col == 1:
+                        c.fill = _fill(bg)
+                        c.font = _font(bold=True, color=fg)
+                        c.alignment = _align("center")
+                    elif col in (5, 6, 7, 8):
+                        c.font = _font()
+                        c.alignment = _align(wrap=True)
+                        if rb:
+                            c.fill = _fill(rb)
+                    else:
+                        c.font = _font()
+                        c.alignment = _align("center")
+                        if rb:
+                            c.fill = _fill(rb)
+                ws.row_dimensions[row].height = 72
+                row += 1
+            row += 1
+        self._set_widths(ws, [10, 10, 24, 24, 50, 50, 55, 55])
+
     def save(self):
         _vuln_controls()
         self._sheet_summary()
@@ -1814,6 +1938,7 @@ class ExcelReporter:
                             "Secure Controls Framework (SCF 2026.3) \u2014 Finding Cross-Reference",
                             "Each SCF control with at least one finding from this config.",
                             "1A5C3A", "scf_ids", {}, lambda k: f"SCF {k}", show_empty=False)
+        self._sheet_pci_detail()
         self.wb.save(self.out)
 
 
