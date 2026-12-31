@@ -877,7 +877,7 @@ function generateLevel(worldIdx: number, levelIdx: number): BuildResult {
       }
       for (let y = 0; y < gr2; y++) {
         const t = grid[y][x];
-        if (t !== Tile.AIR && t !== Tile.COIN) {
+        if (t !== Tile.AIR && t !== Tile.COIN_TILE) {
           grid[y][x] = Tile.AIR;
         }
       }
